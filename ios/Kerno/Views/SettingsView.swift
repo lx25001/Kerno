@@ -91,7 +91,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .preferredColorScheme((KernoThemePreference(rawValue: themePrefRaw) ?? .system).colorScheme)
         .onChange(of: themePrefRaw) { _, newValue in
             (KernoThemePreference(rawValue: newValue) ?? .system).applyToWindows()
         }

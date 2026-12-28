@@ -27,7 +27,6 @@ struct KernoApp: App {
             )
             .environmentObject(store)
             .environmentObject(syncEngine)
-            .preferredColorScheme(themePref.colorScheme)
             .onAppear {
                 themePref.applyToWindows()
             }
