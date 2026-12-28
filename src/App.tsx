@@ -10,6 +10,7 @@ import {
 import { PreviewPane } from "./components/PreviewPane";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
+import { SyncModal } from "./components/SyncModal";
 import { TitleBar } from "./components/TitleBar";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
@@ -142,6 +143,7 @@ export function App() {
     return "sans";
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [mode, setMode] = useState<EditorMode>("wysiwyg");
   const [autoSave, setAutoSave] = useState(
     () => localStorage.getItem("kerno-autosave") !== "0"
@@ -1062,7 +1064,20 @@ export function App() {
         onExportHtml={handleExportHtml}
         onExportTypst={() => handleExportTypst(false)}
         onPrintPdf={handlePrintPdf}
+        onOpenSync={() => setSyncModalOpen(true)}
         statusMessage={statusMessage}
+      />
+
+      <SyncModal
+        open={syncModalOpen}
+        workspaceRoot={workspaceRoot}
+        onClose={() => setSyncModalOpen(false)}
+        onSyncCompleted={() => {
+          if (workspaceRoot) {
+            void loadFolder(workspaceRoot);
+          }
+        }}
+        onNotify={showToast}
       />
 
       <CommandPalette

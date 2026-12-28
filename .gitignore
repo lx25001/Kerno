@@ -15,3 +15,4 @@ Thumbs.db
 ios/build/
 ios/Kerno.xcodeproj/xcuserdata/
 ios/build-device/
+sync-server/target/

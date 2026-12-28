@@ -2,6 +2,7 @@ import {
   AlignCenter,
   Bold,
   CheckSquare,
+  Cloud,
   Code,
   Download,
   FileType2,
@@ -33,6 +34,7 @@ interface StatusBarProps {
   onExportHtml: () => void;
   onExportTypst: () => void;
   onPrintPdf: () => void;
+  onOpenSync?: () => void;
   statusMessage: string | null;
 }
 
@@ -51,6 +53,7 @@ export function StatusBar({
   onExportHtml,
   onExportTypst,
   onPrintPdf,
+  onOpenSync,
   statusMessage,
 }: StatusBarProps) {
   return (
@@ -137,6 +140,13 @@ export function StatusBar({
           <Printer size={12} />
           <span>PDF</span>
         </button>
+
+        {onOpenSync && (
+          <button className="kerno-status-pill" onClick={onOpenSync} title="Kerno Sync 跨设备同步">
+            <Cloud size={12} />
+            <span>同步</span>
+          </button>
+        )}
 
         <span className="kerno-stat-sep" />
         <button

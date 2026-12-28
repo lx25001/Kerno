@@ -7,6 +7,7 @@ mod knowledge;
 mod markdown;
 mod security;
 mod services;
+mod sync;
 mod workspace;
 
 use commands::document::{
@@ -16,6 +17,7 @@ use commands::document::{
 };
 use commands::export::{export_html_file, export_typst_file};
 use commands::git::{git_file_diff, git_file_history, git_quick_snapshot};
+use commands::sync::{sync_configure, sync_get_status, sync_now};
 use commands::system::{
     PendingFiles, authorize_and_emit_files, detect_os_theme, extract_file_args, get_platform_info,
     get_system_theme, get_trusted_session, grant_asset_dir, is_default_markdown_app,
@@ -124,6 +126,9 @@ pub fn run() {
             render_markdown_html,
             export_html_file,
             export_typst_file,
+            sync_get_status,
+            sync_configure,
+            sync_now,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Kerno application");

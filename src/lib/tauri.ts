@@ -472,6 +472,61 @@ export async function exportTypstFile(
   return invoke<string>("export_typst_file", { path, title, content, docPath });
 }
 
+export interface SyncPublicConfig {
+  enabled: boolean;
+  server_url: string;
+  device_id: string;
+  device_name: string;
+  has_token: boolean;
+  last_sync_ms: number | null;
+  last_error: string | null;
+  tracked_files: number;
+}
+
+export interface SyncReport {
+  pushed: number;
+  pulled: number;
+  deleted_local: number;
+  deleted_remote: number;
+  conflicts: string[];
+  cursor: number;
+  synced_at_ms: number;
+}
+
+export async function syncGetStatus(): Promise<SyncPublicConfig> {
+  if (!isTauriEnv()) {
+    return {
+      enabled: false,
+      server_url: "http://127.0.0.1:8787",
+      device_id: "browser-dev",
+      device_name: "Browser",
+      has_token: false,
+      last_sync_ms: null,
+      last_error: null,
+      tracked_files: 0,
+    };
+  }
+  return invoke<SyncPublicConfig>("sync_get_status");
+}
+
+export async function syncConfigure(
+  enabled: boolean,
+  serverUrl: string,
+  token: string | null,
+  deviceName: string
+): Promise<SyncPublicConfig> {
+  return invoke<SyncPublicConfig>("sync_configure", {
+    enabled,
+    serverUrl,
+    token,
+    deviceName,
+  });
+}
+
+export async function syncNow(root: string): Promise<SyncReport> {
+  return invoke<SyncReport>("sync_now", { root });
+}
+
 export async function pickMarkdownFile(): Promise<string | null> {
   if (!isTauriEnv()) return null;
   return invoke<string | null>("pick_and_authorize_file");

@@ -1,12 +1,17 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @EnvironmentObject private var store: WorkspaceStore
     @EnvironmentObject private var syncEngine: SyncEngine
     @Environment(\.dismiss) private var dismiss
 
     @Binding var themePrefRaw: String
     @Binding var fontStyleRaw: String
     @Binding var fontSize: Double
+
+    @State private var syncEnabledDraft = false
+    @State private var serverURLDraft = "http://127.0.0.1:8787"
+    @State private var tokenDraft = ""
 
     var body: some View {
         NavigationStack {
@@ -31,12 +36,42 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("启用 Kerno Sync 跨设备同步", isOn: $syncEnabledDraft)
+
+                    TextField("服务器地址 (http://...)", text: $serverURLDraft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+
+                    SecureField(
+                        syncEngine.hasStoredToken ? "访问令牌已存入 Keychain（留空不改）" : "输入 KERNO_SYNC_TOKEN",
+                        text: $tokenDraft
+                    )
+
                     HStack {
-                        Label("当前后端", systemImage: "icloud")
+                        Button("保存同步配置") {
+                            syncEngine.configureCloudSync(
+                                enabled: syncEnabledDraft,
+                                url: serverURLDraft,
+                                newToken: tokenDraft.isEmpty ? nil : tokenDraft
+                            )
+                            tokenDraft = ""
+                            store.showToast("同步配置已保存（Token 已加密存至 Keychain）")
+                        }
                         Spacer()
-                        Text(syncEngine.providerDisplayName)
-                            .foregroundStyle(.secondary)
+                        Button("立即同步") {
+                            Task {
+                                await syncEngine.syncNow(workspace: store)
+                                if let err = syncEngine.lastError {
+                                    store.showToast(err)
+                                } else {
+                                    store.showToast("同步完成")
+                                }
+                            }
+                        }
+                        .disabled(!syncEngine.syncEnabled || syncEngine.status == .syncing)
                     }
+
                     HStack {
                         Label("同步状态", systemImage: "arrow.triangle.2.circlepath")
                         Spacer()
@@ -48,6 +83,11 @@ struct SettingsView: View {
                         Spacer()
                         Text("\(syncEngine.pendingOpsCount) 条记录")
                             .foregroundStyle(.secondary)
+                    }
+                    if let err = syncEngine.lastError {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(.red)
                     }
 
                     if !syncEngine.recentOutboxOps.isEmpty {
@@ -69,9 +109,9 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("同步服务（已预埋接口）")
+                    Text("Kerno Sync 自主同步服务")
                 } footer: {
-                    Text("所有笔记默认以纯 Markdown 保存在本地沙盒并记录离线变更队列。后续确定同步后端（iCloud / WebDAV / 自建服务等）后，只需实现 SyncProvider 即可无损接入。")
+                    Text("与桌面端共用同一套 Kerno Sync v1 协议；访问令牌加密保存在 iOS Keychain，冲突文件自动另存副本不覆盖本地编辑。")
                 }
 
                 Section("关于 Kerno iOS") {
@@ -90,6 +130,10 @@ struct SettingsView: View {
                     Button("完成") { dismiss() }
                 }
             }
+        }
+        .onAppear {
+            syncEnabledDraft = syncEngine.syncEnabled
+            serverURLDraft = syncEngine.serverURL
         }
         .onChange(of: themePrefRaw) { _, newValue in
             (KernoThemePreference(rawValue: newValue) ?? .system).applyToWindows()
