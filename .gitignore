@@ -10,3 +10,8 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# iOS Xcode build outputs
+ios/build/
+ios/Kerno.xcodeproj/xcuserdata/
+ios/build-device/

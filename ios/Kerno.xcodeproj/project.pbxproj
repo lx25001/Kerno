@@ -1,0 +1,299 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B10000010000000000000001 /* KernoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000010000000000000001 /* KernoApp.swift */; };
+		B10000020000000000000001 /* KernoTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000020000000000000001 /* KernoTheme.swift */; };
+		B10000030000000000000001 /* MarkdownDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000030000000000000001 /* MarkdownDocument.swift */; };
+		B10000040000000000000001 /* WorkspaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000040000000000000001 /* WorkspaceStore.swift */; };
+		B10000050000000000000001 /* SyncTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000050000000000000001 /* SyncTypes.swift */; };
+		B10000060000000000000001 /* SyncProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000060000000000000001 /* SyncProvider.swift */; };
+		B10000070000000000000001 /* SyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000070000000000000001 /* SyncEngine.swift */; };
+		B10000080000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000080000000000000001 /* ContentView.swift */; };
+		B10000090000000000000001 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000090000000000000001 /* SidebarView.swift */; };
+		B10000100000000000000001 /* EditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000100000000000000001 /* EditorView.swift */; };
+		B10000110000000000000001 /* MarkdownPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000110000000000000001 /* MarkdownPreviewView.swift */; };
+		B10000120000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000120000000000000001 /* SettingsView.swift */; };
+		B10000130000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F10000130000000000000001 /* Assets.xcassets */; };
+		B10000140000000000000001 /* ExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000140000000000000001 /* ExportService.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000010000000000000001 /* Kerno.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Kerno.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F10000000000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F10000010000000000000001 /* KernoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernoApp.swift; sourceTree = "<group>"; };
+		F10000020000000000000001 /* KernoTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernoTheme.swift; sourceTree = "<group>"; };
+		F10000030000000000000001 /* MarkdownDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownDocument.swift; sourceTree = "<group>"; };
+		F10000040000000000000001 /* WorkspaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceStore.swift; sourceTree = "<group>"; };
+		F10000050000000000000001 /* SyncTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncTypes.swift; sourceTree = "<group>"; };
+		F10000060000000000000001 /* SyncProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncProvider.swift; sourceTree = "<group>"; };
+		F10000070000000000000001 /* SyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncEngine.swift; sourceTree = "<group>"; };
+		F10000080000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		F10000090000000000000001 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		F10000100000000000000001 /* EditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorView.swift; sourceTree = "<group>"; };
+		F10000110000000000000001 /* MarkdownPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownPreviewView.swift; sourceTree = "<group>"; };
+		F10000120000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		F10000130000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F10000140000000000000001 /* ExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportService.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		G00000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				G10000000000000000000001 /* Kerno */,
+				G20000000000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G10000000000000000000001 /* Kerno */ = {
+			isa = PBXGroup;
+			children = (
+				F10000000000000000000001 /* Info.plist */,
+				F10000130000000000000001 /* Assets.xcassets */,
+				F10000010000000000000001 /* KernoApp.swift */,
+				G10000010000000000000001 /* Theme */,
+				G10000020000000000000001 /* Models */,
+				G10000030000000000000001 /* Storage */,
+				G10000040000000000000001 /* Sync */,
+				G10000050000000000000001 /* Views */,
+			);
+			path = Kerno;
+			sourceTree = "<group>";
+		};
+		G10000010000000000000001 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				F10000020000000000000001 /* KernoTheme.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		G10000020000000000000001 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				F10000030000000000000001 /* MarkdownDocument.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		G10000030000000000000001 /* Storage */ = {
+			isa = PBXGroup;
+			children = (
+				F10000040000000000000001 /* WorkspaceStore.swift */,
+				F10000140000000000000001 /* ExportService.swift */,
+			);
+			path = Storage;
+			sourceTree = "<group>";
+		};
+		G10000040000000000000001 /* Sync */ = {
+			isa = PBXGroup;
+			children = (
+				F10000050000000000000001 /* SyncTypes.swift */,
+				F10000060000000000000001 /* SyncProvider.swift */,
+				F10000070000000000000001 /* SyncEngine.swift */,
+			);
+			path = Sync;
+			sourceTree = "<group>";
+		};
+		G10000050000000000000001 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				F10000080000000000000001 /* ContentView.swift */,
+				F10000090000000000000001 /* SidebarView.swift */,
+				F10000100000000000000001 /* EditorView.swift */,
+				F10000110000000000000001 /* MarkdownPreviewView.swift */,
+				F10000120000000000000001 /* SettingsView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		G20000000000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10000010000000000000001 /* Kerno.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T10000010000000000000001 /* Kerno */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C20000010000000000000001 /* Build configuration list for PBXNativeTarget "Kerno" */;
+			buildPhases = (
+				P10000010000000000000001 /* Sources */,
+				P10000020000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Kerno;
+			productName = Kerno;
+			productReference = A10000010000000000000001 /* Kerno.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		PRJ000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = C10000010000000000000001 /* Build configuration list for PBXProject "Kerno" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh_CN,
+				Base,
+			);
+			mainGroup = G00000000000000000000001;
+			productRefGroup = G20000000000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T10000010000000000000001 /* Kerno */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		P10000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000010000000000000001 /* KernoApp.swift in Sources */,
+				B10000020000000000000001 /* KernoTheme.swift in Sources */,
+				B10000030000000000000001 /* MarkdownDocument.swift in Sources */,
+				B10000040000000000000001 /* WorkspaceStore.swift in Sources */,
+				B10000140000000000000001 /* ExportService.swift in Sources */,
+				B10000050000000000000001 /* SyncTypes.swift in Sources */,
+				B10000060000000000000001 /* SyncProvider.swift in Sources */,
+				B10000070000000000000001 /* SyncEngine.swift in Sources */,
+				B10000080000000000000001 /* ContentView.swift in Sources */,
+				B10000090000000000000001 /* SidebarView.swift in Sources */,
+				B10000100000000000000001 /* EditorView.swift in Sources */,
+				B10000110000000000000001 /* MarkdownPreviewView.swift in Sources */,
+				B10000120000000000000001 /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		P10000020000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000130000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		CFG000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		CFG000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		CFG000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J88HNRW925;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Kerno/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lx25001.kerno.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		CFG000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = J88HNRW925;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Kerno/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.3;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lx25001.kerno.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C10000010000000000000001 /* Build configuration list for PBXProject "Kerno" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CFG000010000000000000001 /* Debug */,
+				CFG000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C20000010000000000000001 /* Build configuration list for PBXNativeTarget "Kerno" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CFG000030000000000000001 /* Debug */,
+				CFG000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = PRJ000010000000000000001 /* Project object */;
+}
