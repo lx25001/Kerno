@@ -357,7 +357,12 @@ fn watch_directory(
                         .paths
                         .into_iter()
                         .filter(|p| is_supported_doc(p))
-                        .map(|p| security::normalize_display_path(&p).to_string_lossy().to_string())
+                        .map(|p| {
+                            security::resolve_canonical(&p)
+                                .unwrap_or_else(|_| security::normalize_display_path(&p))
+                                .to_string_lossy()
+                                .to_string()
+                        })
                         .collect();
                     if paths.is_empty() {
                         return;
@@ -513,6 +518,11 @@ fn delete_document(auth: State<'_, AuthorizedPaths>, path: String) -> Result<(),
 }
 
 #[tauri::command]
+fn close_document(auth: State<'_, AuthorizedPaths>, path: String) {
+    auth.revoke_file(Path::new(&path));
+}
+
+#[tauri::command]
 fn save_pasted_image(
     auth: State<'_, AuthorizedPaths>,
     doc_path: Option<String>,
@@ -646,14 +656,27 @@ fn export_html_file(
 }
 
 #[tauri::command]
-fn export_typst_file(
+async fn export_typst_file(
     auth: State<'_, AuthorizedPaths>,
     path: String,
     title: String,
     content: String,
+    doc_path: Option<String>,
 ) -> Result<String, String> {
-    let canon = auth.verify_write(&path)?;
-    export_typst_or_pdf(&canon.to_string_lossy(), &title, &content)
+    let canon = auth.verify_write(&path)?.to_string_lossy().to_string();
+    let verified_doc = match doc_path {
+        Some(ref p) => auth.verify_read(p).ok().map(|c| c.to_string_lossy().to_string()),
+        None => None,
+    };
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::task::spawn_blocking(move || {
+            export_typst_or_pdf(&canon, &title, &content, verified_doc.as_deref())
+        }),
+    )
+    .await
+    .map_err(|_| "Typst 导出超时".to_string())?
+    .map_err(|e| format!("Typst 导出任务异常: {e}"))?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -679,6 +702,15 @@ pub fn run() {
         .manage(PendingFiles(Mutex::new(initial_authorized)))
         .manage(WorkspaceWatcher(Mutex::new(None)))
         .setup(|app| {
+            if let Some(pending) = app.try_state::<PendingFiles>()
+                && let Ok(guard) = pending.0.lock()
+            {
+                for f in guard.iter() {
+                    if let Some(parent) = Path::new(f).parent() {
+                        grant_asset_dir(app.handle(), parent);
+                    }
+                }
+            }
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "windows")]
                 {
@@ -727,6 +759,7 @@ pub fn run() {
             create_folder,
             rename_document,
             delete_document,
+            close_document,
             save_pasted_image,
             search_in_workspace,
             analyze_links,

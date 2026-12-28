@@ -435,6 +435,9 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
   const { state } = view;
   const items: DecoItem[] = [];
   const hiddenMark = Decoration.replace({});
+  const codeRanges: Array<[number, number]> = [];
+  const isInsideCode = (a: number, b: number) =>
+    codeRanges.some(([cFrom, cTo]) => a < cTo && b > cFrom);
 
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(state).iterate({
@@ -509,6 +512,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
 
         // Fenced code blocks
         if (name === "FencedCode") {
+          codeRanges.push([nFrom, nTo]);
           const startLine = state.doc.lineAt(nFrom).number;
           const endLine = state.doc.lineAt(nTo).number;
           for (let ln = startLine; ln <= endLine; ln++) {
@@ -584,6 +588,7 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
 
         // Inline code
         if (name === "InlineCode") {
+          codeRanges.push([nFrom, nTo]);
           items.push({
             from: nFrom,
             to: nTo,
@@ -694,13 +699,17 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
 
     const slice = state.doc.sliceString(from, to);
 
-    // Inline KaTeX math ($...$)
+    // Inline KaTeX math ($...$) — skip code blocks and inline code
     const inlineMathRe = /(?<!\$)\$(?!\$)([^$\n]+?)(?<!\$)\$(?!\$)/g;
     let im: RegExpExecArray | null;
     while ((im = inlineMathRe.exec(slice)) !== null) {
       const mFrom = from + im.index;
       const mTo = mFrom + im[0].length;
-      if (isSameLine(state, mFrom, mTo) && !selectionTouchesRange(state, mFrom, mTo)) {
+      if (
+        !isInsideCode(mFrom, mTo) &&
+        isSameLine(state, mFrom, mTo) &&
+        !selectionTouchesRange(state, mFrom, mTo)
+      ) {
         const formula = im[1].trim();
         if (formula) {
           items.push({
@@ -715,12 +724,13 @@ function buildInlineDecorations(view: EditorView): DecorationSet {
       }
     }
 
-    // Wikilinks [[Target]] or [[Target|Alias]]
+    // Wikilinks [[Target]] or [[Target|Alias]] — skip code blocks and inline code
     const wikiRe = /\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g;
     let wm: RegExpExecArray | null;
     while ((wm = wikiRe.exec(slice)) !== null) {
       const wFrom = from + wm.index;
       const wTo = wFrom + wm[0].length;
+      if (isInsideCode(wFrom, wTo)) continue;
       const target = wm[1].trim();
       items.push({
         from: wFrom,

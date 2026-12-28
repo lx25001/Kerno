@@ -248,23 +248,30 @@ pub fn save_image_asset(doc_path: Option<&str>, base64_data: &str, ext: &str) ->
         .decode(base64_data)
         .map_err(|e| format!("图片解码失败: {e}"))?;
 
+    // Restrict pasted images to safe raster formats (disallow raw SVG script payloads).
     let safe_ext = match ext.to_ascii_lowercase().as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => ext.to_ascii_lowercase(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" => ext.to_ascii_lowercase(),
         _ => "png".to_string(),
     };
 
-    let ts = std::time::SystemTime::now()
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
+        .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let file_name = format!("image-{ts}.{safe_ext}");
+    let pid = std::process::id();
+    let file_name = format!("image-{pid}-{nanos}.{safe_ext}");
 
     if let Some(doc) = doc_path
         && let Some(parent) = Path::new(doc).parent()
     {
-        let assets_dir = parent.join("assets");
+        let canon_parent = crate::security::resolve_canonical(parent)?;
+        let assets_dir = canon_parent.join("assets");
         fs::create_dir_all(&assets_dir).map_err(|e| format!("创建 assets 目录失败: {e}"))?;
-        let out = assets_dir.join(&file_name);
+        let canon_assets = crate::security::resolve_canonical(&assets_dir)?;
+        if !canon_assets.starts_with(&canon_parent) {
+            return Err("拒绝向文档目录外的符号链接 assets 写入图片".into());
+        }
+        let out = canon_assets.join(&file_name);
         fs::write(&out, &bytes).map_err(|e| format!("保存图片失败: {e}"))?;
         return Ok(format!("assets/{file_name}"));
     }

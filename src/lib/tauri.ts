@@ -232,6 +232,11 @@ export async function deleteDocument(path: string): Promise<void> {
   return invoke<void>("delete_document", { path });
 }
 
+export async function closeDocument(path: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  return invoke<void>("close_document", { path });
+}
+
 export async function savePastedImage(
   docPath: string | null,
   base64Data: string,
@@ -447,9 +452,10 @@ export async function exportHtmlFile(
 export async function exportTypstFile(
   path: string,
   title: string,
-  content: string
+  content: string,
+  docPath: string | null = null
 ): Promise<string> {
-  return invoke<string>("export_typst_file", { path, title, content });
+  return invoke<string>("export_typst_file", { path, title, content, docPath });
 }
 
 export async function pickMarkdownFile(): Promise<string | null> {

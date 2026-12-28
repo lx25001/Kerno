@@ -38,13 +38,85 @@ fn stem_lower(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Extracts [[Target]] and [[Target|Alias]] wikilinks from Markdown text.
+/// Extracts [[Target]] and [[Target|Alias]] wikilinks from Markdown text,
+/// skipping fenced code blocks (``` / ~~~) and inline code spans (`...`).
 pub fn extract_wikilinks(content: &str) -> Vec<(String, Option<String>)> {
     let mut links = Vec::new();
     let bytes = content.as_bytes();
     let mut i = 0;
-    while i + 3 < bytes.len() {
-        if bytes[i] == b'['
+    let mut at_line_start = true;
+    let mut fence_char: Option<u8> = None;
+    let mut inline_ticks: usize = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+
+        // Track fenced code blocks at start of line (allowing up to 3 leading spaces)
+        if at_line_start {
+            let mut j = i;
+            let mut spaces = 0;
+            while j < bytes.len() && bytes[j] == b' ' && spaces < 3 {
+                j += 1;
+                spaces += 1;
+            }
+            if j + 2 < bytes.len()
+                && (bytes[j] == b'`' || bytes[j] == b'~')
+                && bytes[j + 1] == bytes[j]
+                && bytes[j + 2] == bytes[j]
+            {
+                let fc = bytes[j];
+                match fence_char {
+                    None => fence_char = Some(fc),
+                    Some(cur) if cur == fc => fence_char = None,
+                    _ => {}
+                }
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+                at_line_start = true;
+                inline_ticks = 0;
+                continue;
+            }
+        }
+
+        if b == b'\n' {
+            at_line_start = true;
+            inline_ticks = 0;
+            i += 1;
+            continue;
+        }
+        at_line_start = false;
+
+        if fence_char.is_some() {
+            i += 1;
+            continue;
+        }
+
+        // Track inline code spans
+        if b == b'`' {
+            let mut run = 0;
+            while i + run < bytes.len() && bytes[i + run] == b'`' {
+                run += 1;
+            }
+            if inline_ticks == 0 {
+                inline_ticks = run;
+            } else if inline_ticks == run {
+                inline_ticks = 0;
+            }
+            i += run;
+            continue;
+        }
+
+        if inline_ticks > 0 {
+            i += 1;
+            continue;
+        }
+
+        if i + 3 < bytes.len()
+            && b == b'['
             && bytes[i + 1] == b'['
             && let Some(rel_end) = content[i + 2..].find("]]")
         {
@@ -178,7 +250,8 @@ pub fn analyze_workspace_links(
     }
 }
 
-/// Rewrites [[OldStem]] and [[OldStem|Alias]] across workspace Markdown files after a rename.
+/// Rewrites [[OldStem]], [[OldStem|Alias]], and relative-path [[dir/OldStem]] across workspace
+/// Markdown files after a rename, while skipping fenced code blocks and inline code spans.
 pub fn update_wikilinks_on_rename(root: &str, old_path: &Path, new_path: &Path) -> usize {
     if root.is_empty() || !Path::new(root).is_dir() {
         return 0;
@@ -188,9 +261,24 @@ pub fn update_wikilinks_on_rename(root: &str, old_path: &Path, new_path: &Path) 
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    if old_stem.is_empty() || new_stem_display.is_empty() || old_stem == new_stem_display.to_lowercase() {
+    if old_stem.is_empty()
+        || new_stem_display.is_empty()
+        || old_stem == new_stem_display.to_lowercase()
+    {
         return 0;
     }
+
+    let old_rel_no_ext = old_path.strip_prefix(root).ok().map(|rel| {
+        rel.with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase()
+    });
+    let new_rel_display = new_path.strip_prefix(root).ok().map(|rel| {
+        rel.with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/")
+    });
 
     let mut updated_files = 0usize;
     let walker = WalkDir::new(root).max_depth(8).into_iter().filter_entry(|e| {
@@ -216,10 +304,73 @@ pub fn update_wikilinks_on_rename(root: &str, old_path: &Path, new_path: &Path) 
         let bytes = content.as_bytes();
         let mut i = 0;
         let mut changed = false;
+        let mut at_line_start = true;
+        let mut fence_char: Option<u8> = None;
+        let mut inline_ticks: usize = 0;
 
         while i < bytes.len() {
-            if i + 3 < bytes.len()
-                && bytes[i] == b'['
+            let b = bytes[i];
+
+            if at_line_start {
+                let mut j = i;
+                let mut spaces = 0;
+                while j < bytes.len() && bytes[j] == b' ' && spaces < 3 {
+                    j += 1;
+                    spaces += 1;
+                }
+                if j + 2 < bytes.len()
+                    && (bytes[j] == b'`' || bytes[j] == b'~')
+                    && bytes[j + 1] == bytes[j]
+                    && bytes[j + 2] == bytes[j]
+                {
+                    let fc = bytes[j];
+                    match fence_char {
+                        None => fence_char = Some(fc),
+                        Some(cur) if cur == fc => fence_char = None,
+                        _ => {}
+                    }
+                    let line_start = i;
+                    while i < bytes.len() && bytes[i] != b'\n' {
+                        i += 1;
+                    }
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                    out.push_str(&content[line_start..i]);
+                    at_line_start = true;
+                    inline_ticks = 0;
+                    continue;
+                }
+            }
+
+            if b == b'\n' {
+                out.push('\n');
+                at_line_start = true;
+                inline_ticks = 0;
+                i += 1;
+                continue;
+            }
+            at_line_start = false;
+
+            if fence_char.is_none() && b == b'`' {
+                let mut run = 0;
+                while i + run < bytes.len() && bytes[i + run] == b'`' {
+                    run += 1;
+                }
+                if inline_ticks == 0 {
+                    inline_ticks = run;
+                } else if inline_ticks == run {
+                    inline_ticks = 0;
+                }
+                out.push_str(&content[i..i + run]);
+                i += run;
+                continue;
+            }
+
+            if fence_char.is_none()
+                && inline_ticks == 0
+                && i + 3 < bytes.len()
+                && b == b'['
                 && bytes[i + 1] == b'['
                 && let Some(rel_end) = content[i + 2..].find("]]")
             {
@@ -229,10 +380,23 @@ pub fn update_wikilinks_on_rename(root: &str, old_path: &Path, new_path: &Path) 
                         Some((t, a)) => (t.trim(), Some(a)),
                         None => (inner.trim(), None),
                     };
-                    let target_lower = target.to_lowercase();
-                    if target_lower == old_stem || target_lower == format!("{old_stem}.md") {
+                    let target_norm = target.replace('\\', "/").to_lowercase();
+                    let replacement_target = if target_norm == old_stem
+                        || target_norm == format!("{old_stem}.md")
+                    {
+                        Some(new_stem_display.as_str())
+                    } else if let (Some(old_rel), Some(new_rel)) =
+                        (old_rel_no_ext.as_deref(), new_rel_display.as_deref())
+                        && (target_norm == old_rel || target_norm == format!("{old_rel}.md"))
+                    {
+                        Some(new_rel)
+                    } else {
+                        None
+                    };
+
+                    if let Some(new_target) = replacement_target {
                         out.push_str("[[");
-                        out.push_str(&new_stem_display);
+                        out.push_str(new_target);
                         if let Some(a) = alias {
                             out.push('|');
                             out.push_str(a);
@@ -432,6 +596,37 @@ mod tests {
         let updated = fs::read_to_string(&ref_doc).unwrap();
         assert!(updated.contains("[[NewDoc|别名]]"));
         assert!(!updated.contains("[[OldDoc"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ignores_wikilinks_inside_code_and_updates_relative_links_on_rename() {
+        let dir = temp_kb("code-skip");
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let ref_doc = dir.join("Doc.md");
+        fs::write(
+            &ref_doc,
+            "正文 [[sub/OldNote]] 与行内 `[[sub/OldNote]]`\n```md\n[[sub/OldNote]]\n```\n",
+        )
+        .unwrap();
+
+        let extracted = extract_wikilinks(&fs::read_to_string(&ref_doc).unwrap());
+        assert_eq!(extracted.len(), 1);
+        assert_eq!(extracted[0].0, "sub/OldNote");
+
+        let root = dir.to_string_lossy().to_string();
+        let count = update_wikilinks_on_rename(
+            &root,
+            &sub.join("OldNote.md"),
+            &sub.join("NewNote.md"),
+        );
+        assert_eq!(count, 1);
+        let updated = fs::read_to_string(&ref_doc).unwrap();
+        assert!(updated.contains("正文 [[sub/NewNote]]"));
+        assert!(updated.contains("`[[sub/OldNote]]`"));
+        assert!(updated.contains("```md\n[[sub/OldNote]]\n```"));
 
         let _ = fs::remove_dir_all(&dir);
     }

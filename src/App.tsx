@@ -14,6 +14,7 @@ import { TitleBar } from "./components/TitleBar";
 import {
   analyzeMarkdown,
   clearDrafts,
+  closeDocument,
   confirmAction,
   createDocument,
   exportHtmlFile,
@@ -25,7 +26,6 @@ import {
   listWorkspace,
   loadDrafts,
   onFileChanged,
-  onFileDrop,
   onOpenFiles,
   onSystemThemeChanged,
   onWindowCloseRequested,
@@ -123,7 +123,11 @@ function findFileByTarget(nodes: FileNode[], targetLower: string): string | null
 }
 
 export function App() {
-  const [isMac, setIsMac] = useState(false);
+  const [isMac, setIsMac] = useState(
+    () => typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("mac")
+  );
+  const isMacRef = useRef(isMac);
+  isMacRef.current = isMac;
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(localStorage.getItem("kerno-sidebar-width"));
@@ -370,7 +374,8 @@ export function App() {
             ? next.findIndex(
                 (t) =>
                   t.path &&
-                  normalizePathKey(t.path, isMac) === normalizePathKey(d.path!, isMac)
+                  normalizePathKey(t.path, isMacRef.current) ===
+                    normalizePathKey(d.path!, isMacRef.current)
               )
             : -1;
           if (idx >= 0) {
@@ -412,14 +417,6 @@ export function App() {
       ).catch(() => {});
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [tabs]);
-
-  // Persist open file tab paths for session restore
-  useEffect(() => {
-    const filePaths = tabs
-      .map((t) => t.path)
-      .filter((p): p is string => Boolean(p));
-    localStorage.setItem("kerno-open-tabs", JSON.stringify(filePaths));
   }, [tabs]);
 
   // External file change listener via Rust notify
@@ -480,9 +477,9 @@ export function App() {
 
   const openFileByPath = useCallback(
     async (filePath: string, jumpLine?: number) => {
-      const targetKey = normalizePathKey(filePath, isMac);
+      const targetKey = normalizePathKey(filePath, isMacRef.current);
       const existing = tabsRef.current.find(
-        (t) => t.path && normalizePathKey(t.path, isMac) === targetKey
+        (t) => t.path && normalizePathKey(t.path, isMacRef.current) === targetKey
       );
       if (existing) {
         setActiveTabId(existing.id);
@@ -550,10 +547,9 @@ export function App() {
     [fileTree, workspaceRoot, openFileByPath, loadFolder, showToast]
   );
 
-  // Handle OS file-association opens & drag-and-drop onto window
+  // Handle OS file-association opens & drag-and-drop (authorized and emitted by Rust)
   useEffect(() => {
     let unlistenOpen: (() => void) | null = null;
-    let unlistenDrop: (() => void) | null = null;
 
     takePendingFiles().then((files) => {
       files.forEach((f) => openFileByPath(f));
@@ -565,18 +561,8 @@ export function App() {
       unlistenOpen = fn;
     });
 
-    onFileDrop((paths) => {
-      const supported = paths.filter((p) =>
-        /\.(md|markdown|mdown|mkd|mkdn|mdwn|txt|mdx)$/i.test(p)
-      );
-      supported.forEach((p) => openFileByPath(p));
-    }).then((fn) => {
-      unlistenDrop = fn;
-    });
-
     return () => {
       unlistenOpen?.();
-      unlistenDrop?.();
     };
   }, [openFileByPath]);
 
@@ -651,7 +637,7 @@ export function App() {
         if (!targetPath) return;
       }
       try {
-        lastSelfWriteRef.current.set(normalizePathKey(targetPath, isMac), Date.now());
+        lastSelfWriteRef.current.set(normalizePathKey(targetPath, isMacRef.current), Date.now());
         await writeDocument(targetPath, activeTab.content);
         const newTitle = extractFileName(targetPath);
         setTabs((prev) =>
@@ -698,6 +684,9 @@ export function App() {
           "关闭未保存标签页"
         );
         if (!ok) return;
+      }
+      if (target.path) {
+        closeDocument(target.path).catch(() => {});
       }
       setTabs((prev) => {
         if (prev.length <= 1) return prev;
@@ -753,7 +742,12 @@ export function App() {
       const outPath = await pickSavePath(defaultName, ext);
       if (!outPath) return;
       try {
-        const msg = await exportTypstFile(outPath, activeTab.title, activeTab.content);
+        const msg = await exportTypstFile(
+          outPath,
+          activeTab.title,
+          activeTab.content,
+          activeTab.path
+        );
         showToast(msg);
       } catch (err) {
         showToast(String(err));
@@ -946,33 +940,67 @@ export function App() {
   }, []);
 
   const handleFileRenamed = useCallback((oldPath: string, newPath: string) => {
+    const mac = isMacRef.current;
+    const oldKey = normalizePathKey(oldPath, mac);
+    const sep = mac ? "/" : "\\";
+    const oldPrefix = oldKey.endsWith(sep) ? oldKey : `${oldKey}${sep}`;
     setTabs((prev) =>
-      prev.map((t) =>
-        t.path === oldPath
-          ? { ...t, path: newPath, title: extractFileName(newPath) }
-          : t
-      )
+      prev.map((t) => {
+        if (!t.path) return t;
+        const tabKey = normalizePathKey(t.path, mac);
+        if (tabKey === oldKey) {
+          return { ...t, path: newPath, title: extractFileName(newPath) };
+        }
+        if (tabKey.startsWith(oldPrefix)) {
+          const relSuffix = t.path.slice(oldPath.length);
+          const updatedPath = `${newPath}${relSuffix}`;
+          return { ...t, path: updatedPath, title: extractFileName(updatedPath) };
+        }
+        return t;
+      })
     );
   }, []);
 
   const handleFileDeleted = useCallback(
     (path: string) => {
-      const target = tabsRef.current.find((t) => t.path === path);
-      if (target) {
-        setTabs((prev) => {
-          if (prev.length <= 1) return prev;
-          const idx = prev.findIndex((t) => t.id === target.id);
-          const next = prev.filter((t) => t.id !== target.id);
-          if (activeTabId === target.id) {
-            const fallback = next[Math.max(0, idx - 1)] ?? next[0];
-            setActiveTabId(fallback.id);
-          }
-          return next;
-        });
-      }
+      const mac = isMacRef.current;
+      const delKey = normalizePathKey(path, mac);
+      const sep = mac ? "/" : "\\";
+      const delPrefix = delKey.endsWith(sep) ? delKey : `${delKey}${sep}`;
+      const affectedIds = new Set(
+        tabsRef.current
+          .filter((t) => {
+            if (!t.path) return false;
+            const tabKey = normalizePathKey(t.path, mac);
+            return tabKey === delKey || tabKey.startsWith(delPrefix);
+          })
+          .map((t) => t.id)
+      );
+      if (affectedIds.size === 0) return;
+
+      setTabs((prev) => {
+        const next = prev.filter((t) => !affectedIds.has(t.id));
+        if (next.length === 0) {
+          const fallbackTab: TabDoc = {
+            id: `untitled-${Date.now()}`,
+            title: "未命名.md",
+            path: null,
+            content: "",
+            savedContent: "",
+          };
+          setActiveTabId(fallbackTab.id);
+          return [fallbackTab];
+        }
+        if (affectedIds.has(activeTabId)) {
+          setActiveTabId(next[0].id);
+        }
+        return next;
+      });
     },
     [activeTabId]
   );
+
+  const openDocIds = useMemo(() => tabs.map((t) => t.id), [tabs]);
 
   return (
     <div className="kerno-app">
@@ -1060,6 +1088,7 @@ export function App() {
           <MarkdownEditor
             ref={editorRef}
             docId={activeTab.id}
+            openDocIds={openDocIds}
             docPath={activeTab.path}
             value={activeTab.content}
             mode={mode}
@@ -1109,6 +1138,7 @@ export function App() {
 
       <CommandPalette
         open={paletteOpen}
+        isMac={isMac}
         onClose={() => setPaletteOpen(false)}
         fileTree={fileTree}
         recentFiles={recentFiles}

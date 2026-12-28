@@ -44,7 +44,7 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"],
+        "ext": ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdx"],
         "name": "Markdown Document",
         "description": "Markdown 文档",
         "mimeType": "text/markdown",

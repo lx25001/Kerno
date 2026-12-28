@@ -37,8 +37,14 @@ pub fn normalize_display_path(path: &Path) -> PathBuf {
 }
 
 /// Canonicalizes an existing path, or canonicalizes the nearest existing ancestor + remaining components.
-/// Rejects any `..` component in non-existing suffix segments to block traversal.
+/// Rejects any `..` component in raw path segments to block traversal.
 pub fn resolve_canonical(path: &Path) -> Result<PathBuf, String> {
+    for comp in path.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err("禁止路径穿越 (..)".into());
+        }
+    }
+
     if path.exists() {
         let canon = fs::canonicalize(path).map_err(|e| format!("无法解析路径: {e}"))?;
         return Ok(normalize_display_path(&canon));
@@ -57,13 +63,6 @@ pub fn resolve_canonical(path: &Path) -> Result<PathBuf, String> {
         suffix.push(name.to_os_string());
         if !current.pop() {
             return Err("无效路径".into());
-        }
-    }
-
-    // Reject explicit parent-dir components anywhere in raw path before canonicalizing
-    for comp in path.components() {
-        if matches!(comp, Component::ParentDir) {
-            return Err("禁止路径穿越 (..)".into());
         }
     }
 
