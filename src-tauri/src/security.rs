@@ -37,8 +37,14 @@ pub fn normalize_display_path(path: &Path) -> PathBuf {
 }
 
 /// Canonicalizes an existing path, or canonicalizes the nearest existing ancestor + remaining components.
-/// Rejects any `..` component in non-existing suffix segments to block traversal.
+/// Rejects any `..` component in raw path segments to block traversal.
 pub fn resolve_canonical(path: &Path) -> Result<PathBuf, String> {
+    for comp in path.components() {
+        if matches!(comp, Component::ParentDir) {
+            return Err("禁止路径穿越 (..)".into());
+        }
+    }
+
     if path.exists() {
         let canon = fs::canonicalize(path).map_err(|e| format!("无法解析路径: {e}"))?;
         return Ok(normalize_display_path(&canon));
@@ -57,13 +63,6 @@ pub fn resolve_canonical(path: &Path) -> Result<PathBuf, String> {
         suffix.push(name.to_os_string());
         if !current.pop() {
             return Err("无效路径".into());
-        }
-    }
-
-    // Reject explicit parent-dir components anywhere in raw path before canonicalizing
-    for comp in path.components() {
-        if matches!(comp, Component::ParentDir) {
-            return Err("禁止路径穿越 (..)".into());
         }
     }
 
@@ -134,12 +133,13 @@ impl AuthorizedPaths {
         }
     }
 
-    fn persist_locked(&self, guard: &AuthState) {
+    fn persist_locked(&self, guard: &AuthState) -> Result<(), String> {
         let Some(ref sf) = self.session_file else {
-            return;
+            return Ok(());
         };
         if let Some(parent) = sf.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("[SAVE_FAILED] 创建会话目录失败: {e}"))?;
         }
         let session = TrustedSession {
             workspace_root: guard
@@ -153,9 +153,10 @@ impl AuthorizedPaths {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
         };
-        if let Ok(json) = serde_json::to_string_pretty(&session) {
-            let _ = fs::write(sf, json);
-        }
+        let json = serde_json::to_string_pretty(&session)
+            .map_err(|e| format!("[SAVE_FAILED] 序列化会话授权失败: {e}"))?;
+        crate::workspace::write_text_file(&sf.to_string_lossy(), &json)
+            .map_err(|e| format!("[SAVE_FAILED] 持久化会话授权失败: {e}"))
     }
 
     pub fn get_trusted_session(&self) -> TrustedSession {
@@ -178,38 +179,48 @@ impl AuthorizedPaths {
 
     pub fn authorize_workspace(&self, root: &Path) -> Result<PathBuf, String> {
         if !root.is_dir() {
-            return Err("目标不是有效目录".into());
+            return Err("[INVALID_WORKSPACE] 目标不是有效目录".into());
         }
         let canon = resolve_canonical(root)?;
-        let mut guard = self.state.lock().map_err(|_| "权限状态锁异常".to_string())?;
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
         guard.workspace_root = Some(canon.clone());
-        self.persist_locked(&guard);
+        self.persist_locked(&guard)?;
         Ok(canon)
     }
 
     pub fn authorize_file(&self, file: &Path) -> Result<PathBuf, String> {
         let canon = resolve_canonical(file)?;
-        let mut guard = self.state.lock().map_err(|_| "权限状态锁异常".to_string())?;
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
         guard.allowed_files.insert(canon.clone());
-        self.persist_locked(&guard);
+        self.persist_locked(&guard)?;
         Ok(canon)
     }
 
     pub fn authorize_export_target(&self, file: &Path) -> Result<PathBuf, String> {
         let canon = resolve_canonical(file)?;
-        let mut guard = self.state.lock().map_err(|_| "权限状态锁异常".to_string())?;
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
         guard.allowed_export_targets.insert(canon.clone());
         Ok(canon)
     }
 
-    pub fn revoke_file(&self, file: &Path) {
-        if let Ok(canon) = resolve_canonical(file)
-            && let Ok(mut guard) = self.state.lock()
-        {
-            let key = path_key(&canon);
-            guard.allowed_files.retain(|p| path_key(p) != key);
-            self.persist_locked(&guard);
-        }
+    pub fn revoke_file(&self, file: &Path) -> Result<(), String> {
+        let canon = resolve_canonical(file)?;
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
+        let key = path_key(&canon);
+        guard.allowed_files.retain(|p| path_key(p) != key);
+        self.persist_locked(&guard)
     }
 
     pub fn verify_read(&self, raw_path: &str) -> Result<PathBuf, String> {
@@ -220,7 +231,10 @@ impl AuthorizedPaths {
             }
         }
         let canon = resolve_canonical(target)?;
-        let guard = self.state.lock().map_err(|_| "权限状态锁异常".to_string())?;
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
 
         if let Some(ref root) = guard.workspace_root
             && is_within_root(&canon, root)
@@ -241,7 +255,10 @@ impl AuthorizedPaths {
             }
         }
         let canon = resolve_canonical(target)?;
-        let guard = self.state.lock().map_err(|_| "权限状态锁异常".to_string())?;
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
 
         if let Some(ref root) = guard.workspace_root
             && is_within_root(&canon, root)
@@ -264,7 +281,10 @@ impl AuthorizedPaths {
             }
         }
         let canon = resolve_canonical(target)?;
-        let guard = self.state.lock().map_err(|_| "权限状态锁异常".to_string())?;
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
         if let Some(ref root) = guard.workspace_root
             && is_within_root(&canon, root)
         {
@@ -283,7 +303,10 @@ impl AuthorizedPaths {
             }
         }
         let canon = resolve_canonical(target)?;
-        let guard = self.state.lock().map_err(|_| "权限状态锁异常".to_string())?;
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| "权限状态锁异常".to_string())?;
         if let Some(ref root) = guard.workspace_root {
             if path_key(&canon) == path_key(root) {
                 return Err("禁止删除工作区根目录".into());
@@ -463,5 +486,25 @@ mod tests {
         // Special shell chars in query are canonically encoded and never passed to cmd.exe
         let encoded = validate_external_url("https://example.com/?q=1&calc.exe|whoami").unwrap();
         assert!(encoded.starts_with("https://example.com/"));
+    }
+
+    #[test]
+    fn reports_session_persistence_failure_instead_of_swallowing() {
+        let dir = temp_sec_dir("persist-fail");
+        let ws = dir.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        // Point session_file at an existing directory so atomic write must fail
+        let bad_session_path = dir.join("session_as_dir");
+        fs::create_dir_all(&bad_session_path).unwrap();
+
+        let guard = AuthorizedPaths::new(Some(bad_session_path));
+        let res = guard.authorize_workspace(&ws);
+        assert!(
+            res.is_err(),
+            "persistence failure must be surfaced, not swallowed"
+        );
+        assert!(res.unwrap_err().contains("SAVE_FAILED"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

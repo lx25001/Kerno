@@ -11,23 +11,25 @@ import { PreviewPane } from "./components/PreviewPane";
 import { Sidebar } from "./components/Sidebar";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
+import { useAutoSave } from "./hooks/useAutoSave";
+import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+import { useTheme } from "./hooks/useTheme";
+import { formatKernoError } from "./lib/errors";
 import {
   analyzeMarkdown,
   clearDrafts,
+  closeDocument,
   confirmAction,
   createDocument,
   exportHtmlFile,
   exportTypstFile,
   getPlatformInfo,
-  getSystemTheme,
   getTrustedSession,
   isDefaultMarkdownApp,
   listWorkspace,
-  loadDrafts,
+  loadDraftsReport,
   onFileChanged,
-  onFileDrop,
   onOpenFiles,
-  onSystemThemeChanged,
   onWindowCloseRequested,
   openDefaultAppsSettings,
   pickMarkdownFile,
@@ -38,7 +40,6 @@ import {
   resolveImageSrc,
   saveDrafts,
   setNativeWindowTitle,
-  setWindowTheme,
   takePendingFiles,
   watchDirectory,
   writeDocument,
@@ -49,9 +50,7 @@ import type {
   FileNode,
   FontFamilyPref,
   HeadingItem,
-  ResolvedTheme,
   TabDoc,
-  ThemePreference,
 } from "./types";
 
 const WELCOME_DOC = `# 欢迎使用 Kerno
@@ -102,10 +101,6 @@ function normalizePathKey(filePath: string, isMac: boolean): string {
   return isMac ? stripped : stripped.replace(/\//g, "\\").toLowerCase();
 }
 
-function getFallbackMediaTheme(): ResolvedTheme {
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 function findFileByTarget(nodes: FileNode[], targetLower: string): string | null {
   for (const n of nodes) {
     if (n.is_dir) {
@@ -123,7 +118,11 @@ function findFileByTarget(nodes: FileNode[], targetLower: string): string | null
 }
 
 export function App() {
-  const [isMac, setIsMac] = useState(false);
+  const [isMac, setIsMac] = useState(
+    () => typeof navigator !== "undefined" && navigator.userAgent.toLowerCase().includes("mac")
+  );
+  const isMacRef = useRef(isMac);
+  isMacRef.current = isMac;
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(localStorage.getItem("kerno-sidebar-width"));
@@ -153,16 +152,7 @@ export function App() {
   const [activeLine, setActiveLine] = useState(1);
   const [printHtml, setPrintHtml] = useState<string | null>(null);
   const lastSelfWriteRef = useRef<Map<string, number>>(new Map());
-
-  const [themePref, setThemePref] = useState<ThemePreference>(() => {
-    const saved = localStorage.getItem("kerno-theme");
-    if (saved === "light" || saved === "dark" || saved === "system") return saved;
-    return "system";
-  });
-  const [osTheme, setOsTheme] = useState<ResolvedTheme>(getFallbackMediaTheme);
-
-  const resolvedTheme: ResolvedTheme =
-    themePref === "system" ? osTheme : themePref;
+  const { themePref, setThemePref, resolvedTheme } = useTheme();
 
   const [tabs, setTabs] = useState<TabDoc[]>([
     {
@@ -264,40 +254,6 @@ export function App() {
     return () => window.removeEventListener("focus", checkDefault);
   }, []);
 
-  // True OS theme sync
-  useEffect(() => {
-    let unlistenNative: (() => void) | null = null;
-    const refreshOsTheme = () => {
-      getSystemTheme().then((detected) => setOsTheme(detected));
-    };
-
-    refreshOsTheme();
-    onSystemThemeChanged((detected) => setOsTheme(detected)).then((fn) => {
-      unlistenNative = fn;
-    });
-
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    mq.addEventListener("change", refreshOsTheme);
-    window.addEventListener("focus", refreshOsTheme);
-
-    return () => {
-      unlistenNative?.();
-      mq.removeEventListener("change", refreshOsTheme);
-      window.removeEventListener("focus", refreshOsTheme);
-    };
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem("kerno-theme", themePref);
-    setWindowTheme(themePref).then((detectedOs) => {
-      setOsTheme(detectedOs);
-    });
-  }, [themePref]);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = resolvedTheme;
-  }, [resolvedTheme]);
-
   // Update native window title
   useEffect(() => {
     const dirty = activeTab.content !== activeTab.savedContent ? " *" : "";
@@ -353,42 +309,67 @@ export function App() {
       }
     });
 
-    loadDrafts().then(async (drafts) => {
-      if (drafts.length === 0) return;
-      const ok = await confirmAction(
-        `检测到上次异常退出留下的 ${drafts.length} 份未保存草稿，是否立即恢复？`,
-        "恢复未保存草稿"
-      );
-      if (!ok) {
-        await clearDrafts().catch(() => {});
-        return;
-      }
-      setTabs((prev) => {
-        const next = [...prev];
-        for (const d of drafts) {
-          const idx = d.path
-            ? next.findIndex(
-                (t) =>
-                  t.path &&
-                  normalizePathKey(t.path, isMac) === normalizePathKey(d.path!, isMac)
-              )
-            : -1;
-          if (idx >= 0) {
-            next[idx] = { ...next[idx], content: d.content };
-          } else {
-            next.push({
-              id: `recovered-${d.id}-${Date.now()}`,
-              title: d.title,
-              path: d.path,
-              content: d.content,
-              savedContent: "",
-            });
-          }
+    loadDraftsReport()
+      .then(async (report) => {
+        if (report.quarantined_corrupt_path) {
+          showToast("检测到损坏的草稿文件，已自动隔离备份");
         }
-        return next;
-      });
-      showToast(`已恢复 ${drafts.length} 份未保存草稿`);
-    });
+        const drafts = report.drafts;
+        if (drafts.length === 0) return;
+
+        const hasDiskConflict = drafts.some((d) => d.disk_newer);
+        const promptMsg = hasDiskConflict
+          ? `检测到上次异常退出留下的 ${drafts.length} 份未保存草稿，且部分原文件在磁盘上已有更新。\n\n点击「确定」安全恢复（冲突草稿将作为未保存副本打开，不会直接覆盖磁盘文件）；点击「取消」放弃草稿。`
+          : `检测到上次异常退出留下的 ${drafts.length} 份未保存草稿，是否立即恢复？`;
+
+        const ok = await confirmAction(promptMsg, "恢复未保存草稿");
+        if (!ok) {
+          await clearDrafts().catch((err) => showToast(formatKernoError(err)));
+          return;
+        }
+        setTabs((prev) => {
+          const next = [...prev];
+          for (const d of drafts) {
+            if (d.disk_newer) {
+              // Preserve disk file untouched; open conflicting draft as a separate unsaved copy
+              next.push({
+                id: `recovered-conflict-${d.id}-${Date.now()}`,
+                title: `${d.title} (恢复草稿)`,
+                path: null,
+                content: d.content,
+                savedContent: "",
+              });
+              continue;
+            }
+            const idx = d.path
+              ? next.findIndex(
+                  (t) =>
+                    t.path &&
+                    normalizePathKey(t.path, isMacRef.current) ===
+                      normalizePathKey(d.path!, isMacRef.current)
+                )
+              : -1;
+            if (idx >= 0) {
+              next[idx] = { ...next[idx], content: d.content };
+            } else {
+              next.push({
+                id: `recovered-${d.id}-${Date.now()}`,
+                title: d.title,
+                path: d.path,
+                content: d.content,
+                savedContent: "",
+              });
+            }
+          }
+          return next;
+        });
+        showToast(
+          hasDiskConflict
+            ? `已恢复 ${drafts.length} 份草稿（冲突项已作为独立副本打开）`
+            : `已恢复 ${drafts.length} 份未保存草稿`
+        );
+      })
+      .catch((err) => showToast(formatKernoError(err)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -412,14 +393,6 @@ export function App() {
       ).catch(() => {});
     }, 1800);
     return () => window.clearTimeout(timer);
-  }, [tabs]);
-
-  // Persist open file tab paths for session restore
-  useEffect(() => {
-    const filePaths = tabs
-      .map((t) => t.path)
-      .filter((p): p is string => Boolean(p));
-    localStorage.setItem("kerno-open-tabs", JSON.stringify(filePaths));
   }, [tabs]);
 
   // External file change listener via Rust notify
@@ -480,9 +453,9 @@ export function App() {
 
   const openFileByPath = useCallback(
     async (filePath: string, jumpLine?: number) => {
-      const targetKey = normalizePathKey(filePath, isMac);
+      const targetKey = normalizePathKey(filePath, isMacRef.current);
       const existing = tabsRef.current.find(
-        (t) => t.path && normalizePathKey(t.path, isMac) === targetKey
+        (t) => t.path && normalizePathKey(t.path, isMacRef.current) === targetKey
       );
       if (existing) {
         setActiveTabId(existing.id);
@@ -550,10 +523,9 @@ export function App() {
     [fileTree, workspaceRoot, openFileByPath, loadFolder, showToast]
   );
 
-  // Handle OS file-association opens & drag-and-drop onto window
+  // Handle OS file-association opens & drag-and-drop (authorized and emitted by Rust)
   useEffect(() => {
     let unlistenOpen: (() => void) | null = null;
-    let unlistenDrop: (() => void) | null = null;
 
     takePendingFiles().then((files) => {
       files.forEach((f) => openFileByPath(f));
@@ -565,18 +537,8 @@ export function App() {
       unlistenOpen = fn;
     });
 
-    onFileDrop((paths) => {
-      const supported = paths.filter((p) =>
-        /\.(md|markdown|mdown|mkd|mkdn|mdwn|txt|mdx)$/i.test(p)
-      );
-      supported.forEach((p) => openFileByPath(p));
-    }).then((fn) => {
-      unlistenDrop = fn;
-    });
-
     return () => {
       unlistenOpen?.();
-      unlistenDrop?.();
     };
   }, [openFileByPath]);
 
@@ -597,41 +559,33 @@ export function App() {
     };
   }, [activeTab.content]);
 
-  const flushAutoSaveTab = useCallback(
-    async (tab: TabDoc | undefined) => {
-      if (!autoSave || !tab?.path || tab.content === tab.savedContent) return;
-      const targetId = tab.id;
-      const targetPath = tab.path;
-      const snapshot = tab.content;
-      try {
-        lastSelfWriteRef.current.set(normalizePathKey(targetPath, isMac), Date.now());
-        await writeDocument(targetPath, snapshot);
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.id === targetId && t.content === snapshot
-              ? { ...t, savedContent: snapshot }
-              : t
-          )
-        );
-      } catch (err) {
-        showToast(`自动保存失败: ${String(err)}`);
-      }
-    },
-    [autoSave, isMac, showToast]
+  const normalizeKey = useCallback(
+    (p: string) => normalizePathKey(p, isMacRef.current),
+    []
   );
 
-  // Auto-save for saved tabs (errors are surfaced, never swallowed)
-  useEffect(() => {
-    if (!autoSave || !activeTab.path) return;
-    if (activeTab.content === activeTab.savedContent) return;
+  const handleBeforeWrite = useCallback((normalizedKey: string) => {
+    lastSelfWriteRef.current.set(normalizedKey, Date.now());
+  }, []);
 
-    const snapshotTab = activeTab;
-    const timer = window.setTimeout(() => {
-      flushAutoSaveTab(snapshotTab);
-    }, 900);
+  const handleSavedSnapshot = useCallback((tabId: string, snapshot: string) => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === tabId && t.content === snapshot
+          ? { ...t, savedContent: snapshot }
+          : t
+      )
+    );
+  }, []);
 
-    return () => window.clearTimeout(timer);
-  }, [autoSave, activeTab, flushAutoSaveTab]);
+  const { activeSaveState, flushAutoSaveTab, retrySaveTab } = useAutoSave({
+    autoSave,
+    activeTab,
+    normalizeKey,
+    onBeforeWrite: handleBeforeWrite,
+    onSavedSnapshot: handleSavedSnapshot,
+    onErrorToast: showToast,
+  });
 
   const handleSelectTab = useCallback(
     (nextTabId: string) => {
@@ -651,7 +605,7 @@ export function App() {
         if (!targetPath) return;
       }
       try {
-        lastSelfWriteRef.current.set(normalizePathKey(targetPath, isMac), Date.now());
+        lastSelfWriteRef.current.set(normalizePathKey(targetPath, isMacRef.current), Date.now());
         await writeDocument(targetPath, activeTab.content);
         const newTitle = extractFileName(targetPath);
         setTabs((prev) =>
@@ -698,6 +652,9 @@ export function App() {
           "关闭未保存标签页"
         );
         if (!ok) return;
+      }
+      if (target.path) {
+        closeDocument(target.path).catch(() => {});
       }
       setTabs((prev) => {
         if (prev.length <= 1) return prev;
@@ -753,7 +710,12 @@ export function App() {
       const outPath = await pickSavePath(defaultName, ext);
       if (!outPath) return;
       try {
-        const msg = await exportTypstFile(outPath, activeTab.title, activeTab.content);
+        const msg = await exportTypstFile(
+          outPath,
+          activeTab.title,
+          activeTab.content,
+          activeTab.path
+        );
         showToast(msg);
       } catch (err) {
         showToast(String(err));
@@ -873,64 +835,22 @@ export function App() {
     [sidebarWidth]
   );
 
-  // Global keyboard shortcuts
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const mod = isMac ? e.metaKey : e.ctrlKey;
-      if (!mod) return;
-
-      const key = e.key.toLowerCase();
-      if (key === "s" && e.shiftKey) {
-        e.preventDefault();
-        handleSave(true);
-      } else if (key === "s") {
-        e.preventDefault();
-        handleSave(false);
-      } else if (key === "o") {
-        e.preventDefault();
-        handleOpenFileDialog();
-      } else if (key === "n") {
-        e.preventDefault();
-        handleNewTab();
-      } else if (key === "w") {
-        if (tabsRef.current.length > 1) {
-          e.preventDefault();
-          handleCloseTab(activeTabId);
-        }
-      } else if (key === "p") {
-        e.preventDefault();
-        setPaletteOpen((v) => !v);
-      } else if (key === "f" && e.shiftKey) {
-        e.preventDefault();
-        setFocusMode((v) => !v);
-      } else if (key === "\\") {
-        e.preventDefault();
-        setSidebarOpen((v) => !v);
-      } else if (key === "/") {
-        e.preventDefault();
-        handleCycleMode();
-      } else if (key === "=" || key === "+") {
-        e.preventDefault();
-        setFontSize((s) => Math.min(24, s + 1));
-      } else if (key === "-") {
-        e.preventDefault();
-        setFontSize((s) => Math.max(12, s - 1));
-      } else if (key === "0") {
-        e.preventDefault();
-        setFontSize(16);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
+  useKeyboardShortcuts({
     isMac,
     activeTabId,
-    handleSave,
-    handleOpenFileDialog,
-    handleNewTab,
-    handleCloseTab,
-    handleCycleMode,
-  ]);
+    canCloseTab: () => tabsRef.current.length > 1,
+    onSave: handleSave,
+    onOpenFile: handleOpenFileDialog,
+    onNewTab: handleNewTab,
+    onCloseTab: handleCloseTab,
+    onTogglePalette: () => setPaletteOpen((v) => !v),
+    onToggleFocus: () => setFocusMode((v) => !v),
+    onToggleSidebar: () => setSidebarOpen((v) => !v),
+    onCycleMode: handleCycleMode,
+    onZoomIn: () => setFontSize((s) => Math.min(24, s + 1)),
+    onZoomOut: () => setFontSize((s) => Math.max(12, s - 1)),
+    onZoomReset: () => setFontSize(16),
+  });
 
   const handleDocChange = useCallback(
     (nextValue: string) => {
@@ -946,33 +866,67 @@ export function App() {
   }, []);
 
   const handleFileRenamed = useCallback((oldPath: string, newPath: string) => {
+    const mac = isMacRef.current;
+    const oldKey = normalizePathKey(oldPath, mac);
+    const sep = mac ? "/" : "\\";
+    const oldPrefix = oldKey.endsWith(sep) ? oldKey : `${oldKey}${sep}`;
     setTabs((prev) =>
-      prev.map((t) =>
-        t.path === oldPath
-          ? { ...t, path: newPath, title: extractFileName(newPath) }
-          : t
-      )
+      prev.map((t) => {
+        if (!t.path) return t;
+        const tabKey = normalizePathKey(t.path, mac);
+        if (tabKey === oldKey) {
+          return { ...t, path: newPath, title: extractFileName(newPath) };
+        }
+        if (tabKey.startsWith(oldPrefix)) {
+          const relSuffix = t.path.slice(oldPath.length);
+          const updatedPath = `${newPath}${relSuffix}`;
+          return { ...t, path: updatedPath, title: extractFileName(updatedPath) };
+        }
+        return t;
+      })
     );
   }, []);
 
   const handleFileDeleted = useCallback(
     (path: string) => {
-      const target = tabsRef.current.find((t) => t.path === path);
-      if (target) {
-        setTabs((prev) => {
-          if (prev.length <= 1) return prev;
-          const idx = prev.findIndex((t) => t.id === target.id);
-          const next = prev.filter((t) => t.id !== target.id);
-          if (activeTabId === target.id) {
-            const fallback = next[Math.max(0, idx - 1)] ?? next[0];
-            setActiveTabId(fallback.id);
-          }
-          return next;
-        });
-      }
+      const mac = isMacRef.current;
+      const delKey = normalizePathKey(path, mac);
+      const sep = mac ? "/" : "\\";
+      const delPrefix = delKey.endsWith(sep) ? delKey : `${delKey}${sep}`;
+      const affectedIds = new Set(
+        tabsRef.current
+          .filter((t) => {
+            if (!t.path) return false;
+            const tabKey = normalizePathKey(t.path, mac);
+            return tabKey === delKey || tabKey.startsWith(delPrefix);
+          })
+          .map((t) => t.id)
+      );
+      if (affectedIds.size === 0) return;
+
+      setTabs((prev) => {
+        const next = prev.filter((t) => !affectedIds.has(t.id));
+        if (next.length === 0) {
+          const fallbackTab: TabDoc = {
+            id: `untitled-${Date.now()}`,
+            title: "未命名.md",
+            path: null,
+            content: "",
+            savedContent: "",
+          };
+          setActiveTabId(fallbackTab.id);
+          return [fallbackTab];
+        }
+        if (affectedIds.has(activeTabId)) {
+          setActiveTabId(next[0].id);
+        }
+        return next;
+      });
     },
     [activeTabId]
   );
+
+  const openDocIds = useMemo(() => tabs.map((t) => t.id), [tabs]);
 
   return (
     <div className="kerno-app">
@@ -1060,6 +1014,7 @@ export function App() {
           <MarkdownEditor
             ref={editorRef}
             docId={activeTab.id}
+            openDocIds={openDocIds}
             docPath={activeTab.path}
             value={activeTab.content}
             mode={mode}
@@ -1096,6 +1051,9 @@ export function App() {
         stats={stats}
         autoSave={autoSave}
         onToggleAutoSave={() => setAutoSave((v) => !v)}
+        saveStatus={activeSaveState.status}
+        saveError={activeSaveState.errorMessage}
+        onRetrySave={() => void retrySaveTab(activeTab)}
         typewriterMode={typewriterMode}
         onToggleTypewriter={() => setTypewriterMode((v) => !v)}
         fontSize={fontSize}
@@ -1109,6 +1067,7 @@ export function App() {
 
       <CommandPalette
         open={paletteOpen}
+        isMac={isMac}
         onClose={() => setPaletteOpen(false)}
         fileTree={fileTree}
         recentFiles={recentFiles}

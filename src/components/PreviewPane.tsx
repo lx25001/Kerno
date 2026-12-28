@@ -56,22 +56,26 @@ export function PreviewPane({
       }
     }
 
-    // 2. Render Mermaid fenced code blocks
+    // 2. Render Mermaid fenced code blocks (with cancellation guard for rapid edits)
+    let cancelled = false;
     const mermaidBlocks = el.querySelectorAll<HTMLElement>("pre > code.language-mermaid");
     if (mermaidBlocks.length > 0) {
       import("mermaid").then(async ({ default: mermaid }) => {
+        if (cancelled) return;
         mermaid.initialize({
           startOnLoad: false,
           theme: theme === "dark" ? "dark" : "neutral",
           securityLevel: "strict",
         });
         for (const codeEl of Array.from(mermaidBlocks)) {
+          if (cancelled) return;
           const pre = codeEl.parentElement;
-          if (!pre) continue;
+          if (!pre || !pre.isConnected) continue;
           const src = codeEl.textContent || "";
           const id = `kerno-prev-mmd-${Math.random().toString(36).slice(2, 9)}`;
           try {
             const { svg } = await mermaid.render(id, src);
+            if (cancelled || !pre.isConnected) return;
             const wrapper = document.createElement("div");
             wrapper.className = "kerno-cm-mermaid";
             wrapper.innerHTML = svg;
@@ -126,6 +130,10 @@ export function PreviewPane({
       }
       node.replaceWith(frag);
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [html, docPath, theme]);
 
   return (

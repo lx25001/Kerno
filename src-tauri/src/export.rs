@@ -23,10 +23,31 @@ fn find_matching_brace(s: &str, open_idx: usize) -> Option<usize> {
     None
 }
 
+/// Replaces a LaTeX command like `\le` only when it is not followed by an ASCII letter
+/// (preventing `\le` from corrupting `\leq` or `\left`).
+fn replace_latex_cmd(input: &str, cmd: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(cmd) {
+        out.push_str(&rest[..idx]);
+        let after_idx = idx + cmd.len();
+        let next_char = rest[after_idx..].chars().next();
+        if next_char.is_some_and(|c| c.is_ascii_alphabetic()) {
+            out.push_str(cmd);
+        } else {
+            out.push_str(replacement);
+        }
+        rest = &rest[after_idx..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn latex_to_typst_math(latex: &str) -> String {
     let mut s = latex.trim().to_string();
 
-    let replacements: &[(&str, &str)] = &[
+    // Symbol commands with ASCII letter names use boundary-aware replacement
+    let cmd_replacements: &[(&str, &str)] = &[
         ("\\infty", "infinity"),
         ("\\int", "integral"),
         ("\\sum", "sum"),
@@ -36,17 +57,17 @@ fn latex_to_typst_math(latex: &str) -> String {
         ("\\cdot", "dot.op"),
         ("\\times", "times"),
         ("\\pm", "plus.minus"),
-        ("\\le", "<="),
         ("\\leq", "<="),
-        ("\\ge", ">="),
+        ("\\le", "<="),
         ("\\geq", ">="),
-        ("\\ne", "!="),
+        ("\\ge", ">="),
         ("\\neq", "!="),
+        ("\\ne", "!="),
         ("\\approx", "approx"),
         ("\\equiv", "equiv"),
-        ("\\to", "->"),
         ("\\rightarrow", "->"),
         ("\\Rightarrow", "=>"),
+        ("\\to", "->"),
         ("\\alpha", "alpha"),
         ("\\beta", "beta"),
         ("\\gamma", "gamma"),
@@ -58,15 +79,16 @@ fn latex_to_typst_math(latex: &str) -> String {
         ("\\pi", "pi"),
         ("\\sigma", "sigma"),
         ("\\omega", "omega"),
-        ("\\,", " thin "),
-        ("\\;", " med "),
         ("\\quad", " quad "),
         ("\\left", ""),
         ("\\right", ""),
     ];
-    for (from, to) in replacements {
-        s = s.replace(from, to);
+    for (from, to) in cmd_replacements {
+        s = replace_latex_cmd(&s, from, to);
     }
+
+    // Punctuation spacing commands
+    s = s.replace("\\,", " thin ").replace("\\;", " med ");
 
     // Recursively transform \frac{num}{den}, \sqrt{inner}, _{sub}, ^{sup} with nested brace support
     let mut changed = true;
@@ -167,6 +189,15 @@ fn extract_display_math(content: &str) -> (String, Vec<String>) {
             let idx = blocks.len();
             blocks.push(latex_to_typst_math(&math_lines.join("\n")));
             out.push_str(&format!("\nKERNOMATHBLOCK{idx}END\n\n"));
+        } else if !in_fence
+            && trimmed.starts_with("$$")
+            && trimmed.ends_with("$$")
+            && trimmed.len() > 4
+        {
+            let inner = &trimmed[2..trimmed.len() - 2];
+            let idx = blocks.len();
+            blocks.push(latex_to_typst_math(inner));
+            out.push_str(&format!("\nKERNOMATHBLOCK{idx}END\n\n"));
         } else {
             out.push_str(line);
             out.push('\n');
@@ -238,7 +269,9 @@ pub fn markdown_to_typst(title: &str, content: &str) -> String {
 
             Event::Start(Tag::Paragraph) => {
                 if in_blockquote {
-                    out.push_str("#block(inset: (left: 10pt), stroke: (left: 2.5pt + rgb(\"#d9532f\")))[");
+                    out.push_str(
+                        "#block(inset: (left: 10pt), stroke: (left: 2.5pt + rgb(\"#d9532f\")))[",
+                    );
                 }
             }
             Event::End(TagEnd::Paragraph) => {
@@ -302,7 +335,9 @@ pub fn markdown_to_typst(title: &str, content: &str) -> String {
             Event::Start(Tag::CodeBlock(kind)) => {
                 in_code_block = true;
                 let lang = match kind {
-                    CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_string(),
+                    CodeBlockKind::Fenced(l) => {
+                        l.split_whitespace().next().unwrap_or("").to_string()
+                    }
                     CodeBlockKind::Indented => String::new(),
                 };
                 out.push_str(&format!("\n```{lang}\n"));
@@ -436,7 +471,12 @@ pub fn markdown_to_typst(title: &str, content: &str) -> String {
     out
 }
 
-pub fn export_typst_or_pdf(out_path: &str, title: &str, content: &str) -> Result<String, String> {
+pub fn export_typst_or_pdf(
+    out_path: &str,
+    title: &str,
+    content: &str,
+    doc_path: Option<&str>,
+) -> Result<String, String> {
     let typst_src = markdown_to_typst(title, content);
     let target = Path::new(out_path);
     let is_pdf = target
@@ -446,21 +486,34 @@ pub fn export_typst_or_pdf(out_path: &str, title: &str, content: &str) -> Result
         .unwrap_or(false);
 
     if !is_pdf {
-        fs::write(target, &typst_src).map_err(|e| format!("写入 .typ 文件失败: {e}"))?;
+        crate::workspace::write_text_file(out_path, &typst_src)
+            .map_err(|e| format!("写入 .typ 文件失败: {e}"))?;
         return Ok("已导出 Typst 源码 (.typ)".into());
     }
 
-    let tmp_typ = std::env::temp_dir().join(format!(
-        "kerno-export-{}.typ",
+    // Place temp .typ next to the source document when available so relative image paths resolve.
+    let base_dir = doc_path
+        .and_then(|p| Path::new(p).parent())
+        .filter(|p| p.is_dir())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+
+    let tmp_typ = base_dir.join(format!(
+        ".kerno-export-{}-{}.typ",
+        std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
+            .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
     fs::write(&tmp_typ, &typst_src).map_err(|e| format!("写入临时 Typst 文件失败: {e}"))?;
 
     let mut cmd = Command::new("typst");
-    cmd.arg("compile").arg(&tmp_typ).arg(target);
+    cmd.arg("compile")
+        .arg("--root")
+        .arg(&base_dir)
+        .arg(&tmp_typ)
+        .arg(target);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -514,5 +567,17 @@ mod tests {
         let typ = markdown_to_typst("图与公式", md);
         assert!(typ.contains("$(sqrt(a + b))/(c^(2))$"));
         assert!(typ.contains("#figure(image(\"assets/demo.png\", width: 88%))"));
+    }
+
+    #[test]
+    fn preserves_latex_command_boundaries_and_single_line_display_math() {
+        let md = "边界测试 $\\left( x \\leq y \\geq z \\neq 0 \\right)$\n\n$$ a + b = c $$\n";
+        let typ = markdown_to_typst("边界", md);
+        assert!(!typ.contains("<=q"));
+        assert!(!typ.contains("<=ft"));
+        assert!(!typ.contains(">=q"));
+        assert!(!typ.contains("!=q"));
+        assert!(typ.contains("$( x <= y >= z != 0 )$"));
+        assert!(typ.contains("$ a + b = c $"));
     }
 }

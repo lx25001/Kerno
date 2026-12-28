@@ -163,6 +163,13 @@ export interface DraftEntry {
   path: string | null;
   content: string;
   updated_at_ms: number;
+  file_mtime_ms?: number | null;
+  disk_newer?: boolean;
+}
+
+export interface DraftLoadReport {
+  drafts: DraftEntry[];
+  quarantined_corrupt_path: string | null;
 }
 
 export async function saveDrafts(drafts: DraftEntry[]): Promise<void> {
@@ -177,6 +184,13 @@ export async function loadDrafts(): Promise<DraftEntry[]> {
   } catch {
     return [];
   }
+}
+
+export async function loadDraftsReport(): Promise<DraftLoadReport> {
+  if (!isTauriEnv()) {
+    return { drafts: [], quarantined_corrupt_path: null };
+  }
+  return invoke<DraftLoadReport>("load_drafts_report");
 }
 
 export async function clearDrafts(): Promise<void> {
@@ -230,6 +244,11 @@ export async function renameDocument(
 
 export async function deleteDocument(path: string): Promise<void> {
   return invoke<void>("delete_document", { path });
+}
+
+export async function closeDocument(path: string): Promise<void> {
+  if (!isTauriEnv()) return;
+  return invoke<void>("close_document", { path });
 }
 
 export async function savePastedImage(
@@ -447,9 +466,10 @@ export async function exportHtmlFile(
 export async function exportTypstFile(
   path: string,
   title: string,
-  content: string
+  content: string,
+  docPath: string | null = null
 ): Promise<string> {
-  return invoke<string>("export_typst_file", { path, title, content });
+  return invoke<string>("export_typst_file", { path, title, content, docPath });
 }
 
 export async function pickMarkdownFile(): Promise<string | null> {

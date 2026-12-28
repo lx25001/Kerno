@@ -183,18 +183,64 @@ pub fn analyze_document(content: &str) -> AnalysisResult {
 
 pub fn sanitize_markdown_html(raw_html: &str) -> String {
     let mut tags: HashSet<&str> = [
-        "h1", "h2", "h3", "h4", "h5", "h6", "p", "br", "hr", "strong", "b", "em", "i", "del",
-        "s", "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tfoot",
-        "tr", "th", "td", "a", "img", "input", "span", "div", "sup", "sub", "dl", "dt", "dd",
-        "details", "summary", "kbd", "mark",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "p",
+        "br",
+        "hr",
+        "strong",
+        "b",
+        "em",
+        "i",
+        "del",
+        "s",
+        "code",
+        "pre",
+        "blockquote",
+        "ul",
+        "ol",
+        "li",
+        "table",
+        "thead",
+        "tbody",
+        "tfoot",
+        "tr",
+        "th",
+        "td",
+        "a",
+        "img",
+        "input",
+        "span",
+        "div",
+        "sup",
+        "sub",
+        "dl",
+        "dt",
+        "dd",
+        "details",
+        "summary",
+        "kbd",
+        "mark",
     ]
     .into_iter()
     .collect();
 
     let mut tag_attrs: HashMap<&str, HashSet<&str>> = HashMap::new();
     tag_attrs.insert("a", ["href", "title"].into_iter().collect());
-    tag_attrs.insert("img", ["src", "alt", "title", "width", "height"].into_iter().collect());
-    tag_attrs.insert("input", ["type", "checked", "disabled"].into_iter().collect());
+    tag_attrs.insert(
+        "img",
+        ["src", "alt", "title", "width", "height"]
+            .into_iter()
+            .collect(),
+    );
+    tag_attrs.insert(
+        "input",
+        ["type", "checked", "disabled"].into_iter().collect(),
+    );
     tag_attrs.insert("th", ["align"].into_iter().collect());
     tag_attrs.insert("td", ["align"].into_iter().collect());
     tag_attrs.insert("ol", ["start"].into_iter().collect());
@@ -229,9 +275,13 @@ pub fn export_standalone_html(title: &str, content: &str, dark: bool) -> String 
         .replace('"', "&quot;");
 
     let (bg, fg, muted, border, code_bg, accent) = if dark {
-        ("#191918", "#E6E5E0", "#9A9890", "#2E2E2B", "#232321", "#E0633F")
+        (
+            "#191918", "#E6E5E0", "#9A9890", "#2E2E2B", "#232321", "#E0633F",
+        )
     } else {
-        ("#FCFBF9", "#1E1E1D", "#6F6D66", "#E6E4DD", "#F3F2EC", "#D9532F")
+        (
+            "#FCFBF9", "#1E1E1D", "#6F6D66", "#E6E4DD", "#F3F2EC", "#D9532F",
+        )
     };
 
     format!(
@@ -394,5 +444,45 @@ mod tests {
         assert!(!out.contains("javascript:"));
         assert!(!out.contains("<iframe"));
         assert!(!out.contains("<svg"));
+    }
+
+    #[test]
+    fn sanitizes_advanced_xss_payloads_while_preserving_valid_markdown() {
+        let doc = r#"
+# Title
+
+| Col A | Col B |
+| :--- | ---: |
+| `code` | **bold** |
+
+<a href="JaVaScRiPt:alert(1)">mixed-case-js</a>
+<a href="data:text/html,<script>alert(1)</script>">data-html</a>
+<a href="vbscript:msgbox(1)">vb</a>
+<a href="&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;:alert(1)">entity-js</a>
+<object data="evil.swf"></object>
+<embed src="evil.swf" />
+<form action="https://evil.test"><input type="submit" /></form>
+<style>body { display: none; }</style>
+<img src="x" srcset="javascript:alert(1)" onclick="evil()" />
+<math><mi xlink:href="javascript:alert(1)">x</mi></math>
+
+```html
+<script>console.log("safe inside fenced code")</script>
+```
+"#;
+        let out = render_html_fragment(doc);
+        assert!(out.contains("<table>"));
+        assert!(out.contains("<strong>bold</strong>"));
+        assert!(out.contains("&lt;script&gt;console.log"));
+        assert!(!out.to_lowercase().contains("javascript:"));
+        assert!(!out.to_lowercase().contains("vbscript:"));
+        assert!(!out.to_lowercase().contains("data:text/html"));
+        assert!(!out.contains("<object"));
+        assert!(!out.contains("<embed"));
+        assert!(!out.contains("<form"));
+        assert!(!out.contains("<style"));
+        assert!(!out.contains("onclick"));
+        assert!(!out.contains("srcset"));
+        assert!(!out.contains("<math"));
     }
 }
