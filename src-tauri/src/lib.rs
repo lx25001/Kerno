@@ -111,6 +111,21 @@ fn set_window_theme(window: WebviewWindow, mode: String) -> Result<String, Strin
 }
 
 #[tauri::command]
+fn open_default_apps_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("cmd")
+            .args(["/C", "start", "", "ms-settings:defaultapps"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("无法打开默认应用设置: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     if !(trimmed.starts_with("http://")
@@ -325,6 +340,7 @@ pub fn run() {
             get_platform_info,
             get_system_theme,
             set_window_theme,
+            open_default_apps_settings,
             open_external_url,
             watch_directory,
             take_pending_files,

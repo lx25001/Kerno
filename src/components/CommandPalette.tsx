@@ -11,6 +11,7 @@ import {
   FileType2,
   Focus,
   FolderOpen,
+  Link2,
   Monitor,
   Moon,
   PanelLeft,
@@ -20,6 +21,7 @@ import {
   Sun,
   Type,
 } from "lucide-react";
+import { openDefaultAppsSettings } from "../lib/tauri";
 import type {
   EditorMode,
   FileNode,
@@ -229,6 +231,15 @@ export function CommandPalette({
         hint: "导出",
         icon: <Printer size={15} />,
         run: onPrintPdf,
+      },
+      {
+        id: "default-apps",
+        label: "设为默认 Markdown 编辑器（打开系统默认应用设置）",
+        hint: "系统",
+        icon: <Link2 size={15} />,
+        run: () => {
+          openDefaultAppsSettings().catch(() => {});
+        },
       },
     ];
 

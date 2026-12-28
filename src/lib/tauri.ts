@@ -78,6 +78,11 @@ export async function onSystemThemeChanged(
   });
 }
 
+export async function openDefaultAppsSettings(): Promise<void> {
+  if (!isTauriEnv()) return;
+  return invoke<void>("open_default_apps_settings");
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (!isTauriEnv()) {
     window.open(url, "_blank", "noopener,noreferrer");
