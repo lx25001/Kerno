@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FileCheck2, X } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import {
   MarkdownEditor,
@@ -17,12 +18,14 @@ import {
   exportTypstFile,
   getPlatformInfo,
   getSystemTheme,
+  isDefaultMarkdownApp,
   listWorkspace,
   onFileChanged,
   onFileDrop,
   onOpenFiles,
   onSystemThemeChanged,
   onWindowCloseRequested,
+  openDefaultAppsSettings,
   pickMarkdownFile,
   pickSavePath,
   pickWorkspaceFolder,
@@ -135,6 +138,7 @@ export function App() {
     () => localStorage.getItem("kerno-autosave") !== "0"
   );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [showDefaultBanner, setShowDefaultBanner] = useState(false);
   const [scrollRatio, setScrollRatio] = useState(0);
   const [activeLine, setActiveLine] = useState(1);
   const [printHtml, setPrintHtml] = useState<string | null>(null);
@@ -229,11 +233,25 @@ export function App() {
     localStorage.setItem("kerno-autosave", autoSave ? "1" : "0");
   }, [autoSave]);
 
-  // Platform detection
+  // Platform detection & Windows default .md association check
   useEffect(() => {
     getPlatformInfo().then((info) => {
       setIsMac(info.os === "macos");
     });
+
+    const checkDefault = () => {
+      if (localStorage.getItem("kerno-dismiss-default-banner") === "1") {
+        setShowDefaultBanner(false);
+        return;
+      }
+      isDefaultMarkdownApp().then((isDefault) => {
+        setShowDefaultBanner(!isDefault);
+      });
+    };
+
+    checkDefault();
+    window.addEventListener("focus", checkDefault);
+    return () => window.removeEventListener("focus", checkDefault);
   }, []);
 
   // True OS theme sync
@@ -803,6 +821,39 @@ export function App() {
         themePref={themePref}
         onChangeTheme={setThemePref}
       />
+
+      {showDefaultBanner && (
+        <div className="kerno-default-banner" role="status">
+          <span className="kerno-default-banner-text">
+            <FileCheck2 size={14} />
+            <span>Kerno 尚未设为 .md 默认编辑器，点击右侧可在系统设置中一键设为默认。</span>
+          </span>
+          <div className="kerno-default-banner-actions">
+            <button
+              className="kerno-banner-primary"
+              onClick={() => openDefaultAppsSettings().catch(() => {})}
+            >
+              设为默认
+            </button>
+            <button
+              className="kerno-banner-link"
+              onClick={() => {
+                localStorage.setItem("kerno-dismiss-default-banner", "1");
+                setShowDefaultBanner(false);
+              }}
+            >
+              不再提示
+            </button>
+            <button
+              className="kerno-icon-btn"
+              onClick={() => setShowDefaultBanner(false)}
+              title="暂时关闭"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="kerno-body">
         <Sidebar

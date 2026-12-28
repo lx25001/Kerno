@@ -111,10 +111,59 @@ fn set_window_theme(window: WebviewWindow, mode: String) -> Result<String, Strin
 }
 
 #[tauri::command]
+fn is_default_markdown_app() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Ok(uc) = hkcu.open_subkey(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.md\\UserChoice",
+        ) {
+            if let Ok(prog_id) = uc.get_value::<String, _>("ProgId") {
+                return prog_id.to_ascii_lowercase().contains("kerno");
+            }
+        }
+        if let Ok(md_key) = hkcu.open_subkey("Software\\Classes\\.md") {
+            if let Ok(val) = md_key.get_value::<String, _>("") {
+                return val.to_ascii_lowercase().contains("kerno");
+            }
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
+    }
+}
+
+#[tauri::command]
 fn open_default_apps_settings() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+
+        // Ensure HKCU OpenWith registration exists even for portable exe runs
+        if let Ok(exe) = std::env::current_exe() {
+            let exe_str = exe.to_string_lossy().to_string();
+            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+            if let Ok((prog, _)) = hkcu.create_subkey("Software\\Classes\\Kerno.Markdown") {
+                let _ = prog.set_value("", &"Markdown 文档 (Kerno)");
+                if let Ok((icon, _)) = prog.create_subkey("DefaultIcon") {
+                    let _ = icon.set_value("", &format!("{exe_str},0"));
+                }
+                if let Ok((cmd, _)) = prog.create_subkey("shell\\open\\command") {
+                    let _ = cmd.set_value("", &format!("\"{exe_str}\" \"%1\""));
+                }
+            }
+            if let Ok((ow, _)) = hkcu.create_subkey("Software\\Classes\\.md\\OpenWithProgids") {
+                let _ = ow.set_value("Kerno.Markdown", &"");
+            }
+        }
+
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         Command::new("cmd")
             .args(["/C", "start", "", "ms-settings:defaultapps"])
@@ -340,6 +389,7 @@ pub fn run() {
             get_platform_info,
             get_system_theme,
             set_window_theme,
+            is_default_markdown_app,
             open_default_apps_settings,
             open_external_url,
             watch_directory,

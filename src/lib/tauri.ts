@@ -78,6 +78,15 @@ export async function onSystemThemeChanged(
   });
 }
 
+export async function isDefaultMarkdownApp(): Promise<boolean> {
+  if (!isTauriEnv()) return true;
+  try {
+    return await invoke<boolean>("is_default_markdown_app");
+  } catch {
+    return true;
+  }
+}
+
 export async function openDefaultAppsSettings(): Promise<void> {
   if (!isTauriEnv()) return;
   return invoke<void>("open_default_apps_settings");
