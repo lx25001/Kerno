@@ -64,6 +64,7 @@ export interface MarkdownEditorHandle {
 
 interface MarkdownEditorProps {
   docId: string;
+  openDocIds: string[];
   docPath: string | null;
   value: string;
   mode: EditorMode;
@@ -187,6 +188,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
   function MarkdownEditor(
     {
       docId,
+      openDocIds,
       docPath,
       value,
       mode,
@@ -429,6 +431,16 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       activeDocIdRef.current = docId;
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [docId]);
+
+    // Prune closed tabs from EditorState cache to prevent memory leaks
+    useEffect(() => {
+      const openSet = new Set(openDocIds);
+      for (const cachedId of Array.from(stateCacheRef.current.keys())) {
+        if (!openSet.has(cachedId)) {
+          stateCacheRef.current.delete(cachedId);
+        }
+      }
+    }, [openDocIds]);
 
     // Sync external content changes (e.g., reload) without resetting cursor unnecessarily
     useEffect(() => {

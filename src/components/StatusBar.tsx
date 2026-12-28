@@ -14,6 +14,7 @@ import {
   Sigma,
   Table,
 } from "lucide-react";
+import type { SaveStatusKind } from "../hooks/useAutoSave";
 import type { DocStats } from "../types";
 import type { FormatAction } from "./MarkdownEditor";
 
@@ -21,6 +22,9 @@ interface StatusBarProps {
   stats: DocStats;
   autoSave: boolean;
   onToggleAutoSave: () => void;
+  saveStatus?: SaveStatusKind;
+  saveError?: string | null;
+  onRetrySave?: () => void;
   typewriterMode: boolean;
   onToggleTypewriter: () => void;
   fontSize: number;
@@ -36,6 +40,9 @@ export function StatusBar({
   stats,
   autoSave,
   onToggleAutoSave,
+  saveStatus = "idle",
+  saveError = null,
+  onRetrySave,
   typewriterMode,
   onToggleTypewriter,
   fontSize,
@@ -83,6 +90,21 @@ export function StatusBar({
 
       <div className="kerno-statusbar-right">
         {statusMessage && <span className="kerno-status-toast">{statusMessage}</span>}
+
+        {saveStatus === "saving" && (
+          <span className="kerno-status-pill" aria-live="polite">
+            保存中…
+          </span>
+        )}
+        {saveStatus === "error" && (
+          <button
+            className="kerno-status-pill is-active"
+            onClick={onRetrySave}
+            title={saveError ?? "保存失败，点击重试"}
+          >
+            保存失败 · 点击重试
+          </button>
+        )}
 
         <button
           className={`kerno-status-pill ${typewriterMode ? "is-active" : ""}`}

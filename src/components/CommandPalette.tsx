@@ -39,6 +39,7 @@ export interface PaletteCommand {
 
 interface CommandPaletteProps {
   open: boolean;
+  isMac: boolean;
   onClose: () => void;
   fileTree: FileNode[];
   recentFiles: string[];
@@ -70,6 +71,7 @@ function flattenFiles(nodes: FileNode[], out: FileNode[] = []): FileNode[] {
 
 export function CommandPalette({
   open,
+  isMac,
   onClose,
   fileTree,
   recentFiles,
@@ -232,15 +234,19 @@ export function CommandPalette({
         icon: <Printer size={15} />,
         run: onPrintPdf,
       },
-      {
-        id: "default-apps",
-        label: "设为默认 Markdown 编辑器（打开系统默认应用设置）",
-        hint: "系统",
-        icon: <Link2 size={15} />,
-        run: () => {
-          openDefaultAppsSettings().catch(() => {});
-        },
-      },
+      ...(!isMac
+        ? [
+            {
+              id: "default-apps",
+              label: "设为默认 Markdown 编辑器（打开系统默认应用设置）",
+              hint: "系统",
+              icon: <Link2 size={15} />,
+              run: () => {
+                openDefaultAppsSettings().catch(() => {});
+              },
+            },
+          ]
+        : []),
     ];
 
     const recentItems = recentFiles.slice(0, 6).map<PaletteCommand>((p) => ({
@@ -270,6 +276,7 @@ export function CommandPalette({
       )
       .slice(0, 16);
   }, [
+    isMac,
     fileTree,
     recentFiles,
     query,
