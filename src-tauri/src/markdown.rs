@@ -1,5 +1,7 @@
+use ammonia::{Builder, UrlRelative};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HeadingItem {
@@ -179,11 +181,43 @@ pub fn analyze_document(content: &str) -> AnalysisResult {
     }
 }
 
+pub fn sanitize_markdown_html(raw_html: &str) -> String {
+    let mut tags: HashSet<&str> = [
+        "h1", "h2", "h3", "h4", "h5", "h6", "p", "br", "hr", "strong", "b", "em", "i", "del",
+        "s", "code", "pre", "blockquote", "ul", "ol", "li", "table", "thead", "tbody", "tfoot",
+        "tr", "th", "td", "a", "img", "input", "span", "div", "sup", "sub", "dl", "dt", "dd",
+        "details", "summary", "kbd", "mark",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut tag_attrs: HashMap<&str, HashSet<&str>> = HashMap::new();
+    tag_attrs.insert("a", ["href", "title"].into_iter().collect());
+    tag_attrs.insert("img", ["src", "alt", "title", "width", "height"].into_iter().collect());
+    tag_attrs.insert("input", ["type", "checked", "disabled"].into_iter().collect());
+    tag_attrs.insert("th", ["align"].into_iter().collect());
+    tag_attrs.insert("td", ["align"].into_iter().collect());
+    tag_attrs.insert("ol", ["start"].into_iter().collect());
+
+    let schemes: HashSet<&str> = ["http", "https", "mailto"].into_iter().collect();
+
+    let mut builder = Builder::empty();
+    builder
+        .tags(std::mem::take(&mut tags))
+        .tag_attributes(tag_attrs)
+        .generic_attributes(["class", "id"].into_iter().collect())
+        .url_schemes(schemes)
+        .url_relative(UrlRelative::PassThrough)
+        .link_rel(Some("noopener noreferrer"));
+
+    builder.clean(raw_html).to_string()
+}
+
 pub fn render_html_fragment(content: &str) -> String {
     let parser = Parser::new_ext(content, cmark_options());
     let mut html_output = String::with_capacity(content.len() * 2);
     html::push_html(&mut html_output, parser);
-    html_output
+    sanitize_markdown_html(&html_output)
 }
 
 pub fn export_standalone_html(title: &str, content: &str, dark: bool) -> String {
@@ -332,5 +366,33 @@ mod tests {
         let html = export_standalone_html("<script>alert(1)</script>", "# Hi", true);
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(!html.contains("<title><script>"));
+    }
+
+    #[test]
+    fn sanitizes_malicious_markdown_html_xss() {
+        let malicious = r#"
+# Normal Heading
+
+<script>window.__TAURI_INTERNALS__.invoke('delete_document', {path: 'C:/'})</script>
+<img src="x" onerror="alert('xss')" />
+<a href="javascript:alert(1)">click</a>
+<iframe srcdoc="<script>alert(2)</script>"></iframe>
+<div onmouseover="evil()">hover</div>
+<svg onload="evil()"></svg>
+
+![ok](assets/pic.png)
+- [x] task
+"#;
+        let out = render_html_fragment(malicious);
+        assert!(out.contains("<h1>Normal Heading</h1>"));
+        assert!(out.contains("assets/pic.png"));
+        assert!(out.contains("type=\"checkbox\""));
+        assert!(!out.contains("<script"));
+        assert!(!out.contains("onerror"));
+        assert!(!out.contains("onmouseover"));
+        assert!(!out.contains("onload"));
+        assert!(!out.contains("javascript:"));
+        assert!(!out.contains("<iframe"));
+        assert!(!out.contains("<svg"));
     }
 }

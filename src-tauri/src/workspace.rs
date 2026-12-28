@@ -1,5 +1,6 @@
 use serde::Serialize;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
@@ -86,8 +87,8 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
         }
     }
 
-    dirs_vec.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    files_vec.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    dirs_vec.sort_by_key(|a| a.name.to_lowercase());
+    files_vec.sort_by_key(|a| a.name.to_lowercase());
     dirs_vec.extend(files_vec);
     Ok(dirs_vec)
 }
@@ -96,13 +97,92 @@ pub fn read_text_file(path: &str) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("读取文件失败: {e}"))
 }
 
+/// Atomically writes UTF-8 text to disk:
+/// 1) Writes to a unique sibling temp file,
+/// 2) Flushes and `sync_all()`s file data to storage,
+/// 3) Atomically replaces the target (`MoveFileExW` on Windows, `fs::rename` on Unix).
+///
+/// If any step fails, the temp file is cleaned up and the original file remains intact.
 pub fn write_text_file(path: &str, content: &str) -> Result<(), String> {
-    if let Some(parent) = Path::new(path).parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败: {e}"))?;
-        }
+    let target = Path::new(path);
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.exists() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败: {e}"))?;
     }
-    fs::write(path, content).map_err(|e| format!("保存文件失败: {e}"))
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let tmp_name = format!(".kerno-tmp-{pid}-{nanos}");
+    let tmp_path = parent.join(tmp_name);
+
+    let write_res: Result<(), String> = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(|e| format!("创建临时保存文件失败: {e}"))?;
+        file.write_all(content.as_bytes())
+            .map_err(|e| format!("写入临时文件失败: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("同步文件数据到磁盘失败: {e}"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Err(err) = atomic_replace(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn atomic_replace(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    let src_w: Vec<u16> = src
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let dst_w: Vec<u16> = dst
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    // SAFETY: Null-terminated UTF-16 buffers live across the synchronous Win32 API call.
+    let ok = unsafe {
+        MoveFileExW(
+            src_w.as_ptr(),
+            dst_w.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        let os_err = std::io::Error::last_os_error();
+        return Err(format!("原子替换文件失败（文件可能被其他程序占用）: {os_err}"));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn atomic_replace(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::rename(src, dst).map_err(|e| format!("原子替换文件失败: {e}"))
 }
 
 fn validate_single_name(raw: &str) -> Result<String, String> {
@@ -153,16 +233,13 @@ pub fn rename_entry(old_path: &str, new_name: &str) -> Result<String, String> {
     Ok(dst.to_string_lossy().to_string())
 }
 
+/// Moves a file or folder to the OS Recycle Bin / Trash instead of irreversible physical deletion.
 pub fn delete_entry(path: &str) -> Result<(), String> {
     let target = Path::new(path);
     if !target.exists() {
         return Ok(());
     }
-    if target.is_dir() {
-        fs::remove_dir_all(target).map_err(|e| format!("删除目录失败: {e}"))
-    } else {
-        fs::remove_file(target).map_err(|e| format!("删除文件失败: {e}"))
-    }
+    trash::delete(target).map_err(|e| format!("移入系统回收站失败: {e}"))
 }
 
 pub fn save_image_asset(doc_path: Option<&str>, base64_data: &str, ext: &str) -> Result<String, String> {
@@ -182,14 +259,14 @@ pub fn save_image_asset(doc_path: Option<&str>, base64_data: &str, ext: &str) ->
         .unwrap_or(0);
     let file_name = format!("image-{ts}.{safe_ext}");
 
-    if let Some(doc) = doc_path {
-        if let Some(parent) = Path::new(doc).parent() {
-            let assets_dir = parent.join("assets");
-            fs::create_dir_all(&assets_dir).map_err(|e| format!("创建 assets 目录失败: {e}"))?;
-            let out = assets_dir.join(&file_name);
-            fs::write(&out, &bytes).map_err(|e| format!("保存图片失败: {e}"))?;
-            return Ok(format!("assets/{file_name}"));
-        }
+    if let Some(doc) = doc_path
+        && let Some(parent) = Path::new(doc).parent()
+    {
+        let assets_dir = parent.join("assets");
+        fs::create_dir_all(&assets_dir).map_err(|e| format!("创建 assets 目录失败: {e}"))?;
+        let out = assets_dir.join(&file_name);
+        fs::write(&out, &bytes).map_err(|e| format!("保存图片失败: {e}"))?;
+        return Ok(format!("assets/{file_name}"));
     }
 
     let fallback_dir = dirs::data_local_dir()
@@ -251,6 +328,32 @@ mod tests {
         let tree = list_workspace_tree(&dir, 4).unwrap();
         assert_eq!(tree.len(), 1);
         assert_eq!(tree[0].name, "notes.md");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_replaces_cleanly_and_preserves_original_on_error() {
+        let dir = temp_test_dir("atomic");
+        let target = dir.join("doc.md");
+        write_text_file(&target.to_string_lossy(), "v1 content").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "v1 content");
+
+        write_text_file(&target.to_string_lossy(), "v2 updated content").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "v2 updated content");
+
+        // Ensure no leftover .kerno-tmp-* files
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".kerno-tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
+
+        // Attempting to write onto a directory path must fail cleanly without leaving temp files
+        let subdir = dir.join("as_dir");
+        fs::create_dir_all(&subdir).unwrap();
+        assert!(write_text_file(&subdir.to_string_lossy(), "fail").is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

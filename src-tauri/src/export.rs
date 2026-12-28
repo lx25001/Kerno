@@ -3,6 +3,26 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+/// Finds the index of the matching closing `}` for the `{` at `open_idx`, supporting arbitrary nesting.
+fn find_matching_brace(s: &str, open_idx: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if *bytes.get(open_idx)? != b'{' {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (offset, &b) in bytes[open_idx..].iter().enumerate() {
+        if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(open_idx + offset);
+            }
+        }
+    }
+    None
+}
+
 fn latex_to_typst_math(latex: &str) -> String {
     let mut s = latex.trim().to_string();
 
@@ -48,41 +68,42 @@ fn latex_to_typst_math(latex: &str) -> String {
         s = s.replace(from, to);
     }
 
-    while let Some(idx) = s.find("\\sqrt{") {
-        let rest = &s[idx + 6..];
-        if let Some(close) = rest.find('}') {
-            let inner = rest[..close].to_string();
-            s.replace_range(idx..idx + 6 + close + 1, &format!("sqrt({inner})"));
-        } else {
-            break;
-        }
-    }
+    // Recursively transform \frac{num}{den}, \sqrt{inner}, _{sub}, ^{sup} with nested brace support
+    let mut changed = true;
+    let mut guard = 0;
+    while changed && guard < 32 {
+        changed = false;
+        guard += 1;
 
-    while let Some(idx) = s.find("\\frac{") {
-        let rest = &s[idx + 6..];
-        if let Some(c1) = rest.find('}') {
-            let num = rest[..c1].to_string();
-            let after = &rest[c1 + 1..];
-            if let Some(stripped) = after.strip_prefix('{') {
-                if let Some(c2) = stripped.find('}') {
-                    let den = stripped[..c2].to_string();
-                    let total = 6 + c1 + 1 + 1 + c2 + 1;
-                    s.replace_range(idx..idx + total, &format!("({num})/({den})"));
-                    continue;
-                }
-            }
+        if let Some(idx) = s.find("\\frac{")
+            && let Some(c1) = find_matching_brace(&s, idx + 5)
+            && s.as_bytes().get(c1 + 1) == Some(&b'{')
+            && let Some(c2) = find_matching_brace(&s, c1 + 1)
+        {
+            let num = latex_to_typst_math(&s[idx + 6..c1]);
+            let den = latex_to_typst_math(&s[c1 + 2..c2]);
+            s.replace_range(idx..=c2, &format!("({num})/({den})"));
+            changed = true;
+            continue;
         }
-        break;
-    }
 
-    for prefix in ["_{", "^{"] {
-        let op = &prefix[..1];
-        while let Some(idx) = s.find(prefix) {
-            let rest = &s[idx + 2..];
-            if let Some(close) = rest.find('}') {
-                let inner = rest[..close].to_string();
-                s.replace_range(idx..idx + 2 + close + 1, &format!("{op}({inner})"));
-            } else {
+        if let Some(idx) = s.find("\\sqrt{")
+            && let Some(close) = find_matching_brace(&s, idx + 5)
+        {
+            let inner = latex_to_typst_math(&s[idx + 6..close]);
+            s.replace_range(idx..=close, &format!("sqrt({inner})"));
+            changed = true;
+            continue;
+        }
+
+        for prefix in ["_{", "^{"] {
+            let op = &prefix[..1];
+            if let Some(idx) = s.find(prefix)
+                && let Some(close) = find_matching_brace(&s, idx + 1)
+            {
+                let inner = latex_to_typst_math(&s[idx + 2..close]);
+                s.replace_range(idx..=close, &format!("{op}({inner})"));
+                changed = true;
                 break;
             }
         }
@@ -96,16 +117,17 @@ fn escape_typst_with_math(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '$' && (i + 1 >= chars.len() || chars[i + 1] != '$') {
-            if let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == '$') {
-                let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
-                if !inner.trim().is_empty() && !inner.contains('\n') {
-                    out.push('$');
-                    out.push_str(&latex_to_typst_math(&inner));
-                    out.push('$');
-                    i = i + 1 + end_rel + 1;
-                    continue;
-                }
+        if chars[i] == '$'
+            && (i + 1 >= chars.len() || chars[i + 1] != '$')
+            && let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == '$')
+        {
+            let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
+            if !inner.trim().is_empty() && !inner.contains('\n') {
+                out.push('$');
+                out.push_str(&latex_to_typst_math(&inner));
+                out.push('$');
+                i = i + 1 + end_rel + 1;
+                continue;
             }
         }
         match chars[i] {
@@ -318,6 +340,17 @@ pub fn markdown_to_typst(title: &str, content: &str) -> String {
                 out.push_str(if checked { "[x] " } else { "[ ] " });
             }
 
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                let safe_url = dest_url.replace('"', "\\\"");
+                let snippet = format!("\n#figure(image(\"{safe_url}\", width: 88%))\n");
+                if in_cell {
+                    current_cell.push_str(&snippet);
+                } else {
+                    out.push_str(&snippet);
+                }
+            }
+            Event::End(TagEnd::Image) => {}
+
             Event::Start(Tag::Link { dest_url, .. }) => {
                 let prefix = format!("#link(\"{}\")[", dest_url.replace('"', "\\\""));
                 if in_cell {
@@ -473,5 +506,13 @@ mod tests {
         assert!(typ.contains("$E = mc^2$"));
         assert!(typ.contains("integral_(-infinity)^(infinity)"));
         assert!(typ.contains("sqrt(pi)"));
+    }
+
+    #[test]
+    fn transpiles_nested_latex_braces_and_images_to_typst() {
+        let md = "嵌套公式 $\\frac{\\sqrt{a + b}}{c^{2}}$\n\n![示意图](assets/demo.png)\n";
+        let typ = markdown_to_typst("图与公式", md);
+        assert!(typ.contains("$(sqrt(a + b))/(c^(2))$"));
+        assert!(typ.contains("#figure(image(\"assets/demo.png\", width: 88%))"));
     }
 }

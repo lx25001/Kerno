@@ -1,4 +1,4 @@
-use crate::workspace::{SearchMatch, is_supported_doc};
+use crate::workspace::{SearchMatch, is_supported_doc, write_text_file};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
@@ -44,23 +44,24 @@ pub fn extract_wikilinks(content: &str) -> Vec<(String, Option<String>)> {
     let bytes = content.as_bytes();
     let mut i = 0;
     while i + 3 < bytes.len() {
-        if bytes[i] == b'[' && bytes[i + 1] == b'[' {
-            if let Some(rel_end) = content[i + 2..].find("]]") {
-                let inner = content[i + 2..i + 2 + rel_end].trim();
-                if !inner.is_empty() && !inner.contains('\n') {
-                    if let Some((target, alias)) = inner.split_once('|') {
-                        let t = target.trim().to_string();
-                        let a = alias.trim().to_string();
-                        if !t.is_empty() {
-                            links.push((t, if a.is_empty() { None } else { Some(a) }));
-                        }
-                    } else {
-                        links.push((inner.to_string(), None));
+        if bytes[i] == b'['
+            && bytes[i + 1] == b'['
+            && let Some(rel_end) = content[i + 2..].find("]]")
+        {
+            let inner = content[i + 2..i + 2 + rel_end].trim();
+            if !inner.is_empty() && !inner.contains('\n') {
+                if let Some((target, alias)) = inner.split_once('|') {
+                    let t = target.trim().to_string();
+                    let a = alias.trim().to_string();
+                    if !t.is_empty() {
+                        links.push((t, if a.is_empty() { None } else { Some(a) }));
                     }
+                } else {
+                    links.push((inner.to_string(), None));
                 }
-                i = i + 2 + rel_end + 2;
-                continue;
             }
+            i = i + 2 + rel_end + 2;
+            continue;
         }
         i += 1;
     }
@@ -96,6 +97,17 @@ pub fn analyze_workspace_links(
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
+                // Register relative path (without extension & with extension) for same-name disambiguation
+                if let Ok(rel) = p.strip_prefix(root) {
+                    let rel_slash = rel.to_string_lossy().replace('\\', "/").to_lowercase();
+                    name_to_path.insert(rel_slash.clone(), full.clone());
+                    let rel_no_ext = rel
+                        .with_extension("")
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                        .to_lowercase();
+                    name_to_path.insert(rel_no_ext, full.clone());
+                }
                 name_to_path.entry(stem).or_insert_with(|| full.clone());
                 name_to_path
                     .entry(fname.to_lowercase())
@@ -164,6 +176,85 @@ pub fn analyze_workspace_links(
         outgoing,
         backlinks,
     }
+}
+
+/// Rewrites [[OldStem]] and [[OldStem|Alias]] across workspace Markdown files after a rename.
+pub fn update_wikilinks_on_rename(root: &str, old_path: &Path, new_path: &Path) -> usize {
+    if root.is_empty() || !Path::new(root).is_dir() {
+        return 0;
+    }
+    let old_stem = stem_lower(old_path);
+    let new_stem_display = new_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if old_stem.is_empty() || new_stem_display.is_empty() || old_stem == new_stem_display.to_lowercase() {
+        return 0;
+    }
+
+    let mut updated_files = 0usize;
+    let walker = WalkDir::new(root).max_depth(8).into_iter().filter_entry(|e| {
+        if e.depth() == 0 {
+            return true;
+        }
+        if e.file_type().is_dir() {
+            !skip_dir(&e.file_name().to_string_lossy())
+        } else {
+            true
+        }
+    });
+
+    for entry in walker.flatten() {
+        let p = entry.path();
+        if !p.is_file() || !is_supported_doc(p) {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(p) else {
+            continue;
+        };
+        let mut out = String::with_capacity(content.len());
+        let bytes = content.as_bytes();
+        let mut i = 0;
+        let mut changed = false;
+
+        while i < bytes.len() {
+            if i + 3 < bytes.len()
+                && bytes[i] == b'['
+                && bytes[i + 1] == b'['
+                && let Some(rel_end) = content[i + 2..].find("]]")
+            {
+                let inner = &content[i + 2..i + 2 + rel_end];
+                if !inner.contains('\n') {
+                    let (target, alias) = match inner.split_once('|') {
+                        Some((t, a)) => (t.trim(), Some(a)),
+                        None => (inner.trim(), None),
+                    };
+                    let target_lower = target.to_lowercase();
+                    if target_lower == old_stem || target_lower == format!("{old_stem}.md") {
+                        out.push_str("[[");
+                        out.push_str(&new_stem_display);
+                        if let Some(a) = alias {
+                            out.push('|');
+                            out.push_str(a);
+                        }
+                        out.push_str("]]");
+                        changed = true;
+                        i = i + 2 + rel_end + 2;
+                        continue;
+                    }
+                }
+            }
+            let ch = content[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+
+        if changed && write_text_file(&p.to_string_lossy(), &out).is_ok() {
+            updated_files += 1;
+        }
+    }
+
+    updated_files
 }
 
 /// Ranked full-text search across workspace: scores file name, heading, and body matches.
@@ -243,7 +334,7 @@ pub fn ranked_search_workspace(
         }
     }
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
     Ok(scored.into_iter().take(limit).map(|(_, m)| m).collect())
 }
 
@@ -308,6 +399,39 @@ mod tests {
         let hits = ranked_search_workspace(&root, "rustguide", 10).unwrap();
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].name, "RustGuide.md");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn updates_wikilinks_across_workspace_on_rename_and_disambiguates_same_names() {
+        let dir = temp_kb("rename-links");
+        let sub_a = dir.join("dirA");
+        let sub_b = dir.join("dirB");
+        fs::create_dir_all(&sub_a).unwrap();
+        fs::create_dir_all(&sub_b).unwrap();
+
+        let target_a = sub_a.join("Notes.md");
+        let target_b = sub_b.join("Notes.md");
+        let ref_doc = dir.join("Index.md");
+        fs::write(&target_a, "# A").unwrap();
+        fs::write(&target_b, "# B").unwrap();
+        fs::write(&ref_doc, "参见 [[dirA/Notes]] 和 [[dirB/Notes]] 以及 [[OldDoc|别名]]").unwrap();
+
+        let root = dir.to_string_lossy().to_string();
+        let links = analyze_workspace_links(&root, Some(&ref_doc.to_string_lossy()), &fs::read_to_string(&ref_doc).unwrap());
+        assert_eq!(links.outgoing.len(), 3);
+        assert_ne!(links.outgoing[0].resolved_path, links.outgoing[1].resolved_path);
+        assert!(links.outgoing[0].resolved_path.as_deref().unwrap().contains("dirA"));
+        assert!(links.outgoing[1].resolved_path.as_deref().unwrap().contains("dirB"));
+
+        let old_p = dir.join("OldDoc.md");
+        let new_p = dir.join("NewDoc.md");
+        let count = update_wikilinks_on_rename(&root, &old_p, &new_p);
+        assert_eq!(count, 1);
+        let updated = fs::read_to_string(&ref_doc).unwrap();
+        assert!(updated.contains("[[NewDoc|别名]]"));
+        assert!(!updated.contains("[[OldDoc"));
 
         let _ = fs::remove_dir_all(&dir);
     }

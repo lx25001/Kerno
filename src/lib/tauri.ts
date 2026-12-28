@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { confirm, open, save } from "@tauri-apps/plugin-dialog";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import type {
   AnalysisResult,
   DocLinks,
@@ -25,6 +25,22 @@ export async function confirmAction(
     return window.confirm(message);
   }
   return confirm(message, { title, kind: "warning" });
+}
+
+export interface TrustedSession {
+  workspace_root: string | null;
+  open_files: string[];
+}
+
+export async function getTrustedSession(): Promise<TrustedSession> {
+  if (!isTauriEnv()) {
+    return { workspace_root: null, open_files: [] };
+  }
+  try {
+    return await invoke<TrustedSession>("get_trusted_session");
+  } catch {
+    return { workspace_root: null, open_files: [] };
+  }
 }
 
 export async function getPlatformInfo(): Promise<PlatformInfo> {
@@ -139,6 +155,33 @@ export async function onWindowCloseRequested(
       event.preventDefault();
     }
   });
+}
+
+export interface DraftEntry {
+  id: string;
+  title: string;
+  path: string | null;
+  content: string;
+  updated_at_ms: number;
+}
+
+export async function saveDrafts(drafts: DraftEntry[]): Promise<void> {
+  if (!isTauriEnv()) return;
+  return invoke<void>("save_drafts", { drafts });
+}
+
+export async function loadDrafts(): Promise<DraftEntry[]> {
+  if (!isTauriEnv()) return [];
+  try {
+    return await invoke<DraftEntry[]>("load_drafts");
+  } catch {
+    return [];
+  }
+}
+
+export async function clearDrafts(): Promise<void> {
+  if (!isTauriEnv()) return;
+  return invoke<void>("clear_drafts");
 }
 
 export async function takePendingFiles(): Promise<string[]> {
@@ -411,25 +454,12 @@ export async function exportTypstFile(
 
 export async function pickMarkdownFile(): Promise<string | null> {
   if (!isTauriEnv()) return null;
-  const selected = await open({
-    multiple: false,
-    filters: [
-      {
-        name: "Markdown",
-        extensions: ["md", "markdown", "mdown", "mkd", "txt"],
-      },
-    ],
-  });
-  return typeof selected === "string" ? selected : null;
+  return invoke<string | null>("pick_and_authorize_file");
 }
 
 export async function pickWorkspaceFolder(): Promise<string | null> {
   if (!isTauriEnv()) return null;
-  const selected = await open({
-    directory: true,
-    multiple: false,
-  });
-  return typeof selected === "string" ? selected : null;
+  return invoke<string | null>("pick_and_authorize_folder");
 }
 
 export async function pickSavePath(
@@ -437,20 +467,10 @@ export async function pickSavePath(
   ext: "md" | "html" | "typ" | "pdf" = "md"
 ): Promise<string | null> {
   if (!isTauriEnv()) return null;
-  const filters =
-    ext === "html"
-      ? [{ name: "HTML Document", extensions: ["html"] }]
-      : ext === "typ"
-        ? [{ name: "Typst Source", extensions: ["typ"] }]
-        : ext === "pdf"
-          ? [{ name: "PDF Document (Typst)", extensions: ["pdf"] }]
-          : [{ name: "Markdown Document", extensions: ["md", "markdown", "txt"] }];
-
-  const selected = await save({
-    defaultPath: defaultName,
-    filters,
+  return invoke<string | null>("pick_and_authorize_save_path", {
+    defaultName,
+    ext,
   });
-  return selected ?? null;
 }
 
 export async function setNativeWindowTitle(title: string): Promise<void> {

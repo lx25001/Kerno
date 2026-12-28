@@ -105,8 +105,8 @@ function FileTreeItem({
     e.stopPropagation();
     const kindLabel = node.is_dir ? "文件夹及其全部内容" : "文件";
     const ok = await confirmAction(
-      `确定要永久删除${kindLabel}「${node.name}」吗？此操作无法撤销。`,
-      "确认删除"
+      `确定要将${kindLabel}「${node.name}」移入系统回收站吗？`,
+      "移入回收站"
     );
     if (!ok) return;
     try {

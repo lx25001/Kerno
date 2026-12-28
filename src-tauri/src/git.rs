@@ -90,8 +90,9 @@ pub fn file_history(file_path: &str, limit: usize) -> GitStatusInfo {
         .output();
 
     let mut commits = Vec::new();
-    if let Ok(o) = log_out {
-        if o.status.success() {
+    if let Ok(o) = log_out
+        && o.status.success()
+    {
             for line in String::from_utf8_lossy(&o.stdout).lines() {
                 let parts: Vec<&str> = line.split('\x1f').collect();
                 if parts.len() >= 5 {
@@ -104,7 +105,6 @@ pub fn file_history(file_path: &str, limit: usize) -> GitStatusInfo {
                     });
                 }
             }
-        }
     }
 
     GitStatusInfo {

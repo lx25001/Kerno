@@ -205,6 +205,10 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
   ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const stateCacheRef = useRef<
+      Map<string, { state: EditorState; scrollTop: number }>
+    >(new Map());
+    const activeDocIdRef = useRef<string>(docId);
     const modeCompartmentRef = useRef(new Compartment());
     const metaCompartmentRef = useRef(new Compartment());
     const onChangeRef = useRef(onChange);
@@ -230,9 +234,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       return [livePreviewExtension];
     };
 
-    useEffect(() => {
-      if (!hostRef.current) return;
-
+    const createDocState = (initialText: string) => {
       const formatKeymap = keymap.of([
         { key: "Mod-b", run: (v) => (runFormat(v, "bold"), true) },
         { key: "Mod-i", run: (v) => (runFormat(v, "italic"), true) },
@@ -243,8 +245,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         { key: "Mod-3", run: (v) => (runFormat(v, "h3"), true) },
       ]);
 
-      const state = EditorState.create({
-        doc: value,
+      return EditorState.create({
+        doc: initialText,
         extensions: [
           history(),
           drawSelection(),
@@ -362,12 +364,17 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           }),
         ],
       });
+    };
 
+    // Mount ONE EditorView for the lifetime of the editor (no destroy/recreate on tab switch)
+    useEffect(() => {
+      if (!hostRef.current) return;
       const view = new EditorView({
-        state,
+        state: createDocState(value),
         parent: hostRef.current,
       });
       viewRef.current = view;
+      activeDocIdRef.current = docId;
 
       const onScroll = () => {
         const scroller = view.scrollDOM;
@@ -383,7 +390,43 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         view.destroy();
         viewRef.current = null;
       };
-      // Recreate cleanly when switching active tab docId
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Switch EditorState smoothly when docId changes, preserving per-tab Undo/Redo & scrollTop
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view || activeDocIdRef.current === docId) return;
+
+      // Save outgoing tab state & scroll position
+      stateCacheRef.current.set(activeDocIdRef.current, {
+        state: view.state,
+        scrollTop: view.scrollDOM.scrollTop,
+      });
+
+      const cached = stateCacheRef.current.get(docId);
+      if (cached && cached.state.doc.toString() === value) {
+        view.setState(cached.state);
+        view.dispatch({
+          effects: [
+            modeCompartmentRef.current.reconfigure(getModeExtensions(mode)),
+            metaCompartmentRef.current.reconfigure([
+              docPathFacet.of(docPath),
+              focusModeFacet.of(focusMode),
+              themeFacet.of(theme),
+            ]),
+          ],
+        });
+        requestAnimationFrame(() => {
+          view.scrollDOM.scrollTop = cached.scrollTop;
+        });
+      } else {
+        view.setState(createDocState(value));
+        requestAnimationFrame(() => {
+          view.scrollDOM.scrollTop = 0;
+        });
+      }
+      activeDocIdRef.current = docId;
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [docId]);
 

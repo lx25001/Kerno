@@ -63,7 +63,7 @@ export function PreviewPane({
         mermaid.initialize({
           startOnLoad: false,
           theme: theme === "dark" ? "dark" : "neutral",
-          securityLevel: "loose",
+          securityLevel: "strict",
         });
         for (const codeEl of Array.from(mermaidBlocks)) {
           const pre = codeEl.parentElement;

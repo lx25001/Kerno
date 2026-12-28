@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import katex from "katex";
 import { FileCheck2, X } from "lucide-react";
 import { CommandPalette } from "./components/CommandPalette";
 import {
@@ -12,14 +13,17 @@ import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
 import {
   analyzeMarkdown,
+  clearDrafts,
   confirmAction,
   createDocument,
   exportHtmlFile,
   exportTypstFile,
   getPlatformInfo,
   getSystemTheme,
+  getTrustedSession,
   isDefaultMarkdownApp,
   listWorkspace,
+  loadDrafts,
   onFileChanged,
   onFileDrop,
   onOpenFiles,
@@ -32,6 +36,7 @@ import {
   readDocument,
   renderMarkdownHtml,
   resolveImageSrc,
+  saveDrafts,
   setNativeWindowTitle,
   setWindowTheme,
   takePendingFiles,
@@ -90,6 +95,11 @@ graph LR
 
 function extractFileName(filePath: string): string {
   return filePath.split(/[/\\]/).filter(Boolean).pop() || "未命名.md";
+}
+
+function normalizePathKey(filePath: string, isMac: boolean): string {
+  const stripped = filePath.replace(/^\\\\\?\\/, "");
+  return isMac ? stripped : stripped.replace(/\//g, "\\").toLowerCase();
 }
 
 function getFallbackMediaTheme(): ResolvedTheme {
@@ -294,16 +304,23 @@ export function App() {
     setNativeWindowTitle(`${activeTab.title}${dirty} — Kerno`);
   }, [activeTab.title, activeTab.content, activeTab.savedContent]);
 
-  // Window close guard for unsaved tabs
+  // Window close guard for unsaved tabs; clears crash drafts on clean exit
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     onWindowCloseRequested(async () => {
       const dirtyTabs = tabsRef.current.filter((t) => t.content !== t.savedContent);
-      if (dirtyTabs.length === 0) return true;
-      return confirmAction(
+      if (dirtyTabs.length === 0) {
+        await clearDrafts().catch(() => {});
+        return true;
+      }
+      const allow = await confirmAction(
         `当前有 ${dirtyTabs.length} 个未保存的文档，确定要放弃更改并关闭 Kerno 吗？`,
         "未保存的更改"
       );
+      if (allow) {
+        await clearDrafts().catch(() => {});
+      }
+      return allow;
     }).then((fn) => {
       unlisten = fn;
     });
@@ -325,25 +342,77 @@ export function App() {
     []
   );
 
-  // Restore last opened workspace & previously open file tabs on startup
+  // Restore Rust-authorized workspace, open file tabs, and crash-recovery drafts on startup
   useEffect(() => {
-    if (workspaceRoot) {
-      loadFolder(workspaceRoot);
-    }
-    try {
-      const savedPaths: string[] = JSON.parse(
-        localStorage.getItem("kerno-open-tabs") || "[]"
-      );
-      if (Array.isArray(savedPaths) && savedPaths.length > 0) {
-        savedPaths.forEach((p) => {
-          if (typeof p === "string" && p) openFileByPath(p);
-        });
+    getTrustedSession().then((session) => {
+      if (session.workspace_root) {
+        loadFolder(session.workspace_root);
       }
-    } catch {
-      // Ignore corrupt storage
-    }
+      if (session.open_files.length > 0) {
+        session.open_files.forEach((p) => openFileByPath(p));
+      }
+    });
+
+    loadDrafts().then(async (drafts) => {
+      if (drafts.length === 0) return;
+      const ok = await confirmAction(
+        `检测到上次异常退出留下的 ${drafts.length} 份未保存草稿，是否立即恢复？`,
+        "恢复未保存草稿"
+      );
+      if (!ok) {
+        await clearDrafts().catch(() => {});
+        return;
+      }
+      setTabs((prev) => {
+        const next = [...prev];
+        for (const d of drafts) {
+          const idx = d.path
+            ? next.findIndex(
+                (t) =>
+                  t.path &&
+                  normalizePathKey(t.path, isMac) === normalizePathKey(d.path!, isMac)
+              )
+            : -1;
+          if (idx >= 0) {
+            next[idx] = { ...next[idx], content: d.content };
+          } else {
+            next.push({
+              id: `recovered-${d.id}-${Date.now()}`,
+              title: d.title,
+              path: d.path,
+              content: d.content,
+              savedContent: "",
+            });
+          }
+        }
+        return next;
+      });
+      showToast(`已恢复 ${drafts.length} 份未保存草稿`);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Periodic crash-recovery draft snapshot for all dirty tabs
+  useEffect(() => {
+    const dirty = tabs.filter((t) => t.content !== t.savedContent);
+    const timer = window.setTimeout(() => {
+      if (dirty.length === 0) {
+        clearDrafts().catch(() => {});
+        return;
+      }
+      const now = Date.now();
+      saveDrafts(
+        dirty.map((t) => ({
+          id: t.id,
+          title: t.title,
+          path: t.path,
+          content: t.content,
+          updated_at_ms: now,
+        }))
+      ).catch(() => {});
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [tabs]);
 
   // Persist open file tab paths for session restore
   useEffect(() => {
@@ -363,10 +432,13 @@ export function App() {
           .catch(() => {});
       }
       for (const changed of changedPaths) {
-        const lastSelf = lastSelfWriteRef.current.get(changed) ?? 0;
+        const changedKey = normalizePathKey(changed, isMac);
+        const lastSelf = lastSelfWriteRef.current.get(changedKey) ?? 0;
         if (Date.now() - lastSelf < 900) continue;
 
-        const openTab = tabsRef.current.find((t) => t.path === changed);
+        const openTab = tabsRef.current.find(
+          (t) => t.path && normalizePathKey(t.path, isMac) === changedKey
+        );
         if (!openTab) continue;
         try {
           const fresh = await readDocument(changed);
@@ -381,7 +453,20 @@ export function App() {
             );
             showToast(`已同步外部变更: ${openTab.title}`);
           } else {
-            showToast(`注意: ${openTab.title} 在外部被修改`);
+            const reload = await confirmAction(
+              `文档「${openTab.title}」在外部被修改，且您当前有未保存更改。\n\n点击「确定」加载外部最新版本（放弃当前未保存内容）；点击「取消」保留当前编辑。`,
+              "外部修改冲突"
+            );
+            if (reload) {
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === openTab.id
+                    ? { ...t, content: fresh, savedContent: fresh }
+                    : t
+                )
+              );
+              showToast(`已加载外部版本: ${openTab.title}`);
+            }
           }
         } catch {
           // Ignore deleted/inaccessible file
@@ -391,11 +476,14 @@ export function App() {
       unlisten = fn;
     });
     return () => unlisten?.();
-  }, [workspaceRoot, showToast]);
+  }, [workspaceRoot, isMac, showToast]);
 
   const openFileByPath = useCallback(
     async (filePath: string, jumpLine?: number) => {
-      const existing = tabsRef.current.find((t) => t.path === filePath);
+      const targetKey = normalizePathKey(filePath, isMac);
+      const existing = tabsRef.current.find(
+        (t) => t.path && normalizePathKey(t.path, isMac) === targetKey
+      );
       if (existing) {
         setActiveTabId(existing.id);
         if (jumpLine) {
@@ -509,18 +597,14 @@ export function App() {
     };
   }, [activeTab.content]);
 
-  // Auto-save for saved tabs
-  useEffect(() => {
-    if (!autoSave || !activeTab.path) return;
-    if (activeTab.content === activeTab.savedContent) return;
-
-    const targetId = activeTab.id;
-    const targetPath = activeTab.path;
-    const snapshot = activeTab.content;
-
-    const timer = window.setTimeout(async () => {
+  const flushAutoSaveTab = useCallback(
+    async (tab: TabDoc | undefined) => {
+      if (!autoSave || !tab?.path || tab.content === tab.savedContent) return;
+      const targetId = tab.id;
+      const targetPath = tab.path;
+      const snapshot = tab.content;
       try {
-        lastSelfWriteRef.current.set(targetPath, Date.now());
+        lastSelfWriteRef.current.set(normalizePathKey(targetPath, isMac), Date.now());
         await writeDocument(targetPath, snapshot);
         setTabs((prev) =>
           prev.map((t) =>
@@ -529,13 +613,35 @@ export function App() {
               : t
           )
         );
-      } catch {
-        // Ignore transient write error
+      } catch (err) {
+        showToast(`自动保存失败: ${String(err)}`);
       }
+    },
+    [autoSave, isMac, showToast]
+  );
+
+  // Auto-save for saved tabs (errors are surfaced, never swallowed)
+  useEffect(() => {
+    if (!autoSave || !activeTab.path) return;
+    if (activeTab.content === activeTab.savedContent) return;
+
+    const snapshotTab = activeTab;
+    const timer = window.setTimeout(() => {
+      flushAutoSaveTab(snapshotTab);
     }, 900);
 
     return () => window.clearTimeout(timer);
-  }, [autoSave, activeTab.id, activeTab.path, activeTab.content, activeTab.savedContent]);
+  }, [autoSave, activeTab, flushAutoSaveTab]);
+
+  const handleSelectTab = useCallback(
+    (nextTabId: string) => {
+      if (nextTabId === activeTabId) return;
+      const current = tabsRef.current.find((t) => t.id === activeTabId);
+      flushAutoSaveTab(current);
+      setActiveTabId(nextTabId);
+    },
+    [activeTabId, flushAutoSaveTab]
+  );
 
   const handleSave = useCallback(
     async (forceSaveAs = false) => {
@@ -545,7 +651,7 @@ export function App() {
         if (!targetPath) return;
       }
       try {
-        lastSelfWriteRef.current.set(targetPath, Date.now());
+        lastSelfWriteRef.current.set(normalizePathKey(targetPath, isMac), Date.now());
         await writeDocument(targetPath, activeTab.content);
         const newTitle = extractFileName(targetPath);
         setTabs((prev) =>
@@ -664,11 +770,79 @@ export function App() {
         const src = img.getAttribute("src");
         if (src) img.src = resolveImageSrc(src, activeTab.path);
       });
+
+      // Render Mermaid blocks in strict mode for print PDF
+      const mermaidBlocks = doc.querySelectorAll<HTMLElement>("pre > code.language-mermaid");
+      if (mermaidBlocks.length > 0) {
+        const { default: mermaid } = await import("mermaid");
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: "neutral",
+          securityLevel: "strict",
+        });
+        for (const codeEl of Array.from(mermaidBlocks)) {
+          const pre = codeEl.parentElement;
+          if (!pre) continue;
+          const id = `kerno-print-mmd-${Math.random().toString(36).slice(2, 9)}`;
+          try {
+            const { svg } = await mermaid.render(id, codeEl.textContent || "");
+            const wrapper = doc.createElement("div");
+            wrapper.className = "kerno-cm-mermaid";
+            wrapper.innerHTML = svg;
+            pre.replaceWith(wrapper);
+          } catch {
+            // Keep source block if invalid
+          }
+        }
+      }
+
+      // Render KaTeX math ($...$ and $$...$$) for print PDF
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      const textNodes: Text[] = [];
+      let cur = walker.nextNode();
+      while (cur) {
+        const tag = cur.parentElement?.tagName;
+        if (tag !== "CODE" && tag !== "PRE" && cur.nodeValue?.includes("$")) {
+          textNodes.push(cur as Text);
+        }
+        cur = walker.nextNode();
+      }
+      for (const node of textNodes) {
+        const text = node.nodeValue || "";
+        const re = /(\$\$[\s\S]+?\$\$|(?<!\$)\$(?!\$)[^$\n]+?(?<!\$)\$(?!\$))/g;
+        if (!re.test(text)) continue;
+        re.lastIndex = 0;
+        const frag = doc.createDocumentFragment();
+        let lastIdx = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(text)) !== null) {
+          if (m.index > lastIdx) {
+            frag.appendChild(doc.createTextNode(text.slice(lastIdx, m.index)));
+          }
+          const raw = m[0];
+          const isBlock = raw.startsWith("$$");
+          const formula = isBlock ? raw.slice(2, -2).trim() : raw.slice(1, -1).trim();
+          const span = doc.createElement(isBlock ? "div" : "span");
+          span.className = isBlock ? "kerno-cm-math-block" : "kerno-cm-math-inline";
+          try {
+            katex.render(formula, span, { displayMode: isBlock, throwOnError: false });
+          } catch {
+            span.textContent = raw;
+          }
+          frag.appendChild(span);
+          lastIdx = re.lastIndex;
+        }
+        if (lastIdx < text.length) {
+          frag.appendChild(doc.createTextNode(text.slice(lastIdx)));
+        }
+        node.replaceWith(frag);
+      }
+
       setPrintHtml(doc.body.innerHTML);
       window.setTimeout(() => {
         window.print();
         window.setTimeout(() => setPrintHtml(null), 500);
-      }, 80);
+      }, 100);
     } catch {
       window.print();
     }
@@ -811,7 +985,7 @@ export function App() {
         onOpenPalette={() => setPaletteOpen(true)}
         tabs={tabs}
         activeTabId={activeTab.id}
-        onSelectTab={setActiveTabId}
+        onSelectTab={handleSelectTab}
         onCloseTab={handleCloseTab}
         onNewTab={handleNewTab}
         onOpenFile={handleOpenFileDialog}

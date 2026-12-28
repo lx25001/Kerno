@@ -185,7 +185,7 @@ class MermaidWidget extends WidgetType {
         mermaid.initialize({
           startOnLoad: false,
           theme: this.isDark ? "dark" : "neutral",
-          securityLevel: "loose",
+          securityLevel: "strict",
           fontFamily:
             '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
         });
@@ -321,83 +321,95 @@ function finalizeDecorations(items: DecoItem[]): DecorationSet {
   return builder.finish();
 }
 
-/**
- * StateField for multi-line block replacements:
- * 1) $$...$$ block math
- * 2) ```mermaid ... ``` live diagrams (theme-aware)
- * 3) GFM pipe tables
- */
-function buildBlockDecorations(state: EditorState): DecorationSet {
-  const items: DecoItem[] = [];
-  const fullText = state.doc.toString();
-  const isDark = state.facet(themeFacet) === "dark";
+interface CachedBlockSpan {
+  from: number;
+  to: number;
+  kind: "math" | "mermaid" | "table";
+  payload: string;
+}
 
-  // 1. Multiline block math $$...$$
+/**
+ * Scans block structures ($$...$$, ```mermaid```, GFM tables) ONLY when the document changes.
+ * Avoids full-document string copies and regex scans on every cursor/selection movement.
+ */
+function scanBlockSpans(state: EditorState): CachedBlockSpan[] {
+  const spans: CachedBlockSpan[] = [];
+  const fullText = state.doc.toString();
+
   const blockMathRe = /(^|\n)\$\$\n([\s\S]+?)\n\$\$(?=\n|$)/g;
   let bm: RegExpExecArray | null;
   while ((bm = blockMathRe.exec(fullText)) !== null) {
-    const leadingNewline = bm[1].length;
-    const mFrom = bm.index + leadingNewline;
-    const mTo = bm.index + bm[0].length;
-    if (!selectionTouchesRange(state, mFrom, mTo)) {
-      const formula = bm[2].trim();
-      if (formula) {
-        items.push({
-          from: mFrom,
-          to: mTo,
-          deco: Decoration.replace({
-            widget: new MathWidget(formula, true),
-            block: true,
-          }),
-          isReplace: true,
-        });
-      }
+    const formula = bm[2].trim();
+    if (formula) {
+      spans.push({
+        from: bm.index + bm[1].length,
+        to: bm.index + bm[0].length,
+        kind: "math",
+        payload: formula,
+      });
     }
   }
 
-  // 2. Fenced ```mermaid ... ``` blocks
   const mermaidRe = /(^|\n)```mermaid[ \t]*\n([\s\S]+?)\n```(?=\n|$)/gi;
   let mm: RegExpExecArray | null;
   while ((mm = mermaidRe.exec(fullText)) !== null) {
-    const leadingNewline = mm[1].length;
-    const mFrom = mm.index + leadingNewline;
-    const mTo = mm.index + mm[0].length;
-    if (!selectionTouchesRange(state, mFrom, mTo)) {
-      const code = mm[2].trim();
-      if (code) {
-        items.push({
-          from: mFrom,
-          to: mTo,
-          deco: Decoration.replace({
-            widget: new MermaidWidget(code, isDark),
-            block: true,
-          }),
-          isReplace: true,
-        });
-      }
+    const code = mm[2].trim();
+    if (code) {
+      spans.push({
+        from: mm.index + mm[1].length,
+        to: mm.index + mm[0].length,
+        kind: "mermaid",
+        payload: code,
+      });
     }
   }
 
-  // 3. GFM Pipe Tables (deterministic regex so frame-1 render never waits on async Lezer parse)
-  const tableRe =
-    /(^|\n)(\|[^\n]+\|\n\|[ \t:|-]+\|(?:\n\|[^\n]+\|)*)(?=\n|$)/g;
+  const tableRe = /(^|\n)(\|[^\n]+\|\n\|[ \t:|-]+\|(?:\n\|[^\n]+\|)*)(?=\n|$)/g;
   let tm: RegExpExecArray | null;
   while ((tm = tableRe.exec(fullText)) !== null) {
-    const leadingNewline = tm[1].length;
-    const tFrom = tm.index + leadingNewline;
-    const tTo = tm.index + tm[0].length;
-    if (!selectionTouchesRange(state, tFrom, tTo)) {
-      const raw = tm[2];
-      items.push({
-        from: tFrom,
-        to: tTo,
-        deco: Decoration.replace({
-          widget: new TableWidget(raw),
-          block: true,
-        }),
-        isReplace: true,
-      });
+    spans.push({
+      from: tm.index + tm[1].length,
+      to: tm.index + tm[0].length,
+      kind: "table",
+      payload: tm[2],
+    });
+  }
+
+  return spans;
+}
+
+const blockSpansField = StateField.define<CachedBlockSpan[]>({
+  create(state) {
+    return scanBlockSpans(state);
+  },
+  update(spans, tr) {
+    return tr.docChanged ? scanBlockSpans(tr.state) : spans;
+  },
+});
+
+function buildBlockDecorations(state: EditorState): DecorationSet {
+  const spans = state.field(blockSpansField);
+  if (spans.length === 0) return Decoration.none;
+
+  const items: DecoItem[] = [];
+  const isDark = state.facet(themeFacet) === "dark";
+
+  for (const span of spans) {
+    if (selectionTouchesRange(state, span.from, span.to)) continue;
+    let widget: WidgetType;
+    if (span.kind === "math") {
+      widget = new MathWidget(span.payload, true);
+    } else if (span.kind === "mermaid") {
+      widget = new MermaidWidget(span.payload, isDark);
+    } else {
+      widget = new TableWidget(span.payload);
     }
+    items.push({
+      from: span.from,
+      to: span.to,
+      deco: Decoration.replace({ widget, block: true }),
+      isReplace: true,
+    });
   }
 
   return finalizeDecorations(items);
@@ -759,6 +771,7 @@ const liveInlinePreviewPlugin = ViewPlugin.fromClass(
 );
 
 export const livePreviewExtension: Extension = [
+  blockSpansField,
   liveBlockPreviewField,
   liveInlinePreviewPlugin,
 ];
