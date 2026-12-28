@@ -1,0 +1,908 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CommandPalette } from "./components/CommandPalette";
+import {
+  MarkdownEditor,
+  type FormatAction,
+  type MarkdownEditorHandle,
+} from "./components/MarkdownEditor";
+import { PreviewPane } from "./components/PreviewPane";
+import { Sidebar } from "./components/Sidebar";
+import { StatusBar } from "./components/StatusBar";
+import { TitleBar } from "./components/TitleBar";
+import {
+  analyzeMarkdown,
+  confirmAction,
+  createDocument,
+  exportHtmlFile,
+  exportTypstFile,
+  getPlatformInfo,
+  getSystemTheme,
+  listWorkspace,
+  onFileChanged,
+  onFileDrop,
+  onOpenFiles,
+  onSystemThemeChanged,
+  onWindowCloseRequested,
+  pickMarkdownFile,
+  pickSavePath,
+  pickWorkspaceFolder,
+  readDocument,
+  renderMarkdownHtml,
+  resolveImageSrc,
+  setNativeWindowTitle,
+  setWindowTheme,
+  takePendingFiles,
+  watchDirectory,
+  writeDocument,
+} from "./lib/tauri";
+import type {
+  DocStats,
+  EditorMode,
+  FileNode,
+  FontFamilyPref,
+  HeadingItem,
+  ResolvedTheme,
+  TabDoc,
+  ThemePreference,
+} from "./types";
+
+const WELCOME_DOC = `# 欢迎使用 Kerno
+
+**Kerno** 是一款由 **Rust + Tauri v2** 驱动的极简高性能 Markdown 编辑器，原生支持 **Windows** 与 **macOS**，并已配置 \`.md / .markdown / .txt\` 文件后缀关联。
+
+---
+
+## 核心能力
+
+- [x] **无损所见即所得**：光标移出即刻渲染标题、表格、公式、Mermaid 与图片，移入自动展开源码
+- [x] **深浅色与系统主题同步**：右上角主题菜单支持浅色 / 深色 / 跟随系统，实时同步操作系统配色
+- [x] **知识库与 Git 历史**：支持 \`[[双向链接]]\`、多词相关性全文检索、Git 快照提交与 Diff 查看
+- [x] **Typst 出版级导出**：一键导出独立 HTML、Typst 排版源码（\`.typ\`）或 PDF
+
+## 表格实时渲染
+
+| 特性 | Kerno (Rust) | 传统 Electron 编辑器 |
+| :--- | :---: | ---: |
+| 内存占用 | 极低 | 偏高 |
+| 双向链接与 Git 历史 | 原生内置 | 依赖插件或无 |
+| 源码零污染 | 100% 保持 | 偶发改写 |
+
+## 数学公式与流程图
+
+行内公式 $E = mc^2$ 与块级公式：
+
+$$
+\\int_{-\\infty}^{\\infty} e^{-x^2} \\, dx = \\sqrt{\\pi}
+$$
+
+\`\`\`mermaid
+graph LR
+  A[Rust 内核] --> B[pulldown-cmark & Typst 导出]
+  A --> C[双向链接 & Git 历史]
+  A --> D[极简 Live Preview 画布]
+\`\`\`
+
+> 试试按 \`Ctrl+P\`（macOS \`⌘P\`）打开命令面板，或切换「打字机居中」与「专注模式」。
+`;
+
+function extractFileName(filePath: string): string {
+  return filePath.split(/[/\\]/).filter(Boolean).pop() || "未命名.md";
+}
+
+function getFallbackMediaTheme(): ResolvedTheme {
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function findFileByTarget(nodes: FileNode[], targetLower: string): string | null {
+  for (const n of nodes) {
+    if (n.is_dir) {
+      const hit = findFileByTarget(n.children, targetLower);
+      if (hit) return hit;
+    } else {
+      const nameLower = n.name.toLowerCase();
+      const stemLower = nameLower.replace(/\.(md|markdown|txt)$/i, "");
+      if (stemLower === targetLower || nameLower === targetLower) {
+        return n.path;
+      }
+    }
+  }
+  return null;
+}
+
+export function App() {
+  const [isMac, setIsMac] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number(localStorage.getItem("kerno-sidebar-width"));
+    return saved >= 180 && saved <= 420 ? saved : 256;
+  });
+  const [focusMode, setFocusMode] = useState(false);
+  const [typewriterMode, setTypewriterMode] = useState(
+    () => localStorage.getItem("kerno-typewriter") === "1"
+  );
+  const [fontSize, setFontSize] = useState(() => {
+    const saved = Number(localStorage.getItem("kerno-font-size"));
+    return saved >= 12 && saved <= 24 ? saved : 16;
+  });
+  const [fontFamily, setFontFamily] = useState<FontFamilyPref>(() => {
+    const saved = localStorage.getItem("kerno-font-family");
+    if (saved === "sans" || saved === "serif" || saved === "mono") return saved;
+    return "sans";
+  });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mode, setMode] = useState<EditorMode>("wysiwyg");
+  const [autoSave, setAutoSave] = useState(
+    () => localStorage.getItem("kerno-autosave") !== "0"
+  );
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [scrollRatio, setScrollRatio] = useState(0);
+  const [activeLine, setActiveLine] = useState(1);
+  const [printHtml, setPrintHtml] = useState<string | null>(null);
+  const lastSelfWriteRef = useRef<Map<string, number>>(new Map());
+
+  const [themePref, setThemePref] = useState<ThemePreference>(() => {
+    const saved = localStorage.getItem("kerno-theme");
+    if (saved === "light" || saved === "dark" || saved === "system") return saved;
+    return "system";
+  });
+  const [osTheme, setOsTheme] = useState<ResolvedTheme>(getFallbackMediaTheme);
+
+  const resolvedTheme: ResolvedTheme =
+    themePref === "system" ? osTheme : themePref;
+
+  const [tabs, setTabs] = useState<TabDoc[]>([
+    {
+      id: "welcome",
+      title: "欢迎使用 Kerno.md",
+      path: null,
+      content: WELCOME_DOC,
+      savedContent: WELCOME_DOC,
+    },
+  ]);
+  const [activeTabId, setActiveTabId] = useState("welcome");
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("kerno-recent-files") || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [outline, setOutline] = useState<HeadingItem[]>([]);
+  const [stats, setStats] = useState<DocStats>({
+    words: 0,
+    chars: 0,
+    chars_no_space: 0,
+    lines: 1,
+    reading_minutes: 0,
+  });
+
+  const [workspaceRoot, setWorkspaceRoot] = useState<string | null>(() =>
+    localStorage.getItem("kerno-workspace")
+  );
+  const [fileTree, setFileTree] = useState<FileNode[]>([]);
+
+  const editorRef = useRef<MarkdownEditorHandle | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId]
+  );
+
+  const showToast = useCallback((msg: string) => {
+    setStatusMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setStatusMessage(null), 2600);
+  }, []);
+
+  const recordRecentFile = useCallback((filePath: string) => {
+    setRecentFiles((prev) => {
+      const next = [filePath, ...prev.filter((p) => p !== filePath)].slice(0, 12);
+      localStorage.setItem("kerno-recent-files", JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  // Persist user preferences
+  useEffect(() => {
+    localStorage.setItem("kerno-sidebar-width", String(sidebarWidth));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    localStorage.setItem("kerno-typewriter", typewriterMode ? "1" : "0");
+  }, [typewriterMode]);
+
+  useEffect(() => {
+    localStorage.setItem("kerno-font-size", String(fontSize));
+  }, [fontSize]);
+
+  useEffect(() => {
+    localStorage.setItem("kerno-font-family", fontFamily);
+  }, [fontFamily]);
+
+  useEffect(() => {
+    localStorage.setItem("kerno-autosave", autoSave ? "1" : "0");
+  }, [autoSave]);
+
+  // Platform detection
+  useEffect(() => {
+    getPlatformInfo().then((info) => {
+      setIsMac(info.os === "macos");
+    });
+  }, []);
+
+  // True OS theme sync
+  useEffect(() => {
+    let unlistenNative: (() => void) | null = null;
+    const refreshOsTheme = () => {
+      getSystemTheme().then((detected) => setOsTheme(detected));
+    };
+
+    refreshOsTheme();
+    onSystemThemeChanged((detected) => setOsTheme(detected)).then((fn) => {
+      unlistenNative = fn;
+    });
+
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    mq.addEventListener("change", refreshOsTheme);
+    window.addEventListener("focus", refreshOsTheme);
+
+    return () => {
+      unlistenNative?.();
+      mq.removeEventListener("change", refreshOsTheme);
+      window.removeEventListener("focus", refreshOsTheme);
+    };
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("kerno-theme", themePref);
+    setWindowTheme(themePref).then((detectedOs) => {
+      setOsTheme(detectedOs);
+    });
+  }, [themePref]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+  }, [resolvedTheme]);
+
+  // Update native window title
+  useEffect(() => {
+    const dirty = activeTab.content !== activeTab.savedContent ? " *" : "";
+    setNativeWindowTitle(`${activeTab.title}${dirty} — Kerno`);
+  }, [activeTab.title, activeTab.content, activeTab.savedContent]);
+
+  // Window close guard for unsaved tabs
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    onWindowCloseRequested(async () => {
+      const dirtyTabs = tabsRef.current.filter((t) => t.content !== t.savedContent);
+      if (dirtyTabs.length === 0) return true;
+      return confirmAction(
+        `当前有 ${dirtyTabs.length} 个未保存的文档，确定要放弃更改并关闭 Kerno 吗？`,
+        "未保存的更改"
+      );
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  const loadFolder = useCallback(
+    async (dir: string) => {
+      try {
+        const tree = await listWorkspace(dir);
+        setWorkspaceRoot(dir);
+        localStorage.setItem("kerno-workspace", dir);
+        setFileTree(tree);
+        watchDirectory(dir).catch(() => {});
+      } catch {
+        // Stored folder may no longer exist
+      }
+    },
+    []
+  );
+
+  // Restore last opened workspace & previously open file tabs on startup
+  useEffect(() => {
+    if (workspaceRoot) {
+      loadFolder(workspaceRoot);
+    }
+    try {
+      const savedPaths: string[] = JSON.parse(
+        localStorage.getItem("kerno-open-tabs") || "[]"
+      );
+      if (Array.isArray(savedPaths) && savedPaths.length > 0) {
+        savedPaths.forEach((p) => {
+          if (typeof p === "string" && p) openFileByPath(p);
+        });
+      }
+    } catch {
+      // Ignore corrupt storage
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist open file tab paths for session restore
+  useEffect(() => {
+    const filePaths = tabs
+      .map((t) => t.path)
+      .filter((p): p is string => Boolean(p));
+    localStorage.setItem("kerno-open-tabs", JSON.stringify(filePaths));
+  }, [tabs]);
+
+  // External file change listener via Rust notify
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    onFileChanged(async (changedPaths) => {
+      if (workspaceRoot) {
+        listWorkspace(workspaceRoot)
+          .then((tree) => setFileTree(tree))
+          .catch(() => {});
+      }
+      for (const changed of changedPaths) {
+        const lastSelf = lastSelfWriteRef.current.get(changed) ?? 0;
+        if (Date.now() - lastSelf < 900) continue;
+
+        const openTab = tabsRef.current.find((t) => t.path === changed);
+        if (!openTab) continue;
+        try {
+          const fresh = await readDocument(changed);
+          if (fresh === openTab.content) continue;
+          if (openTab.content === openTab.savedContent) {
+            setTabs((prev) =>
+              prev.map((t) =>
+                t.id === openTab.id
+                  ? { ...t, content: fresh, savedContent: fresh }
+                  : t
+              )
+            );
+            showToast(`已同步外部变更: ${openTab.title}`);
+          } else {
+            showToast(`注意: ${openTab.title} 在外部被修改`);
+          }
+        } catch {
+          // Ignore deleted/inaccessible file
+        }
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, [workspaceRoot, showToast]);
+
+  const openFileByPath = useCallback(
+    async (filePath: string, jumpLine?: number) => {
+      const existing = tabsRef.current.find((t) => t.path === filePath);
+      if (existing) {
+        setActiveTabId(existing.id);
+        if (jumpLine) {
+          window.setTimeout(() => editorRef.current?.scrollToLine(jumpLine), 40);
+        }
+        return;
+      }
+      try {
+        const content = await readDocument(filePath);
+        const newTab: TabDoc = {
+          id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: extractFileName(filePath),
+          path: filePath,
+          content,
+          savedContent: content,
+        };
+        setTabs((prev) => {
+          if (
+            prev.length === 1 &&
+            prev[0].id === "welcome" &&
+            prev[0].content === prev[0].savedContent
+          ) {
+            return [newTab];
+          }
+          return [...prev, newTab];
+        });
+        setActiveTabId(newTab.id);
+        recordRecentFile(filePath);
+        if (jumpLine) {
+          window.setTimeout(() => editorRef.current?.scrollToLine(jumpLine), 60);
+        }
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+    [recordRecentFile, showToast]
+  );
+
+  // Open [[wikilink]] (jump to existing note or create in workspace)
+  const handleOpenWikiLink = useCallback(
+    async (target: string) => {
+      const hit = findFileByTarget(fileTree, target.toLowerCase());
+      if (hit) {
+        await openFileByPath(hit);
+        return;
+      }
+      if (!workspaceRoot) {
+        showToast(`未找到「${target}」，请先打开工作区文件夹`);
+        return;
+      }
+      const ok = await confirmAction(
+        `工作区中尚无「${target}.md」，是否立即创建并打开？`,
+        "新建双链笔记"
+      );
+      if (!ok) return;
+      try {
+        const created = await createDocument(workspaceRoot, `${target}.md`);
+        await loadFolder(workspaceRoot);
+        await openFileByPath(created);
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+    [fileTree, workspaceRoot, openFileByPath, loadFolder, showToast]
+  );
+
+  // Handle OS file-association opens & drag-and-drop onto window
+  useEffect(() => {
+    let unlistenOpen: (() => void) | null = null;
+    let unlistenDrop: (() => void) | null = null;
+
+    takePendingFiles().then((files) => {
+      files.forEach((f) => openFileByPath(f));
+    });
+
+    onOpenFiles((files) => {
+      files.forEach((f) => openFileByPath(f));
+    }).then((fn) => {
+      unlistenOpen = fn;
+    });
+
+    onFileDrop((paths) => {
+      const supported = paths.filter((p) =>
+        /\.(md|markdown|mdown|mkd|mkdn|mdwn|txt|mdx)$/i.test(p)
+      );
+      supported.forEach((p) => openFileByPath(p));
+    }).then((fn) => {
+      unlistenDrop = fn;
+    });
+
+    return () => {
+      unlistenOpen?.();
+      unlistenDrop?.();
+    };
+  }, [openFileByPath]);
+
+  // Rust-powered outline & word stats analysis
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      analyzeMarkdown(activeTab.content).then((res) => {
+        if (active) {
+          setOutline(res.outline);
+          setStats(res.stats);
+        }
+      });
+    }, 100);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab.content]);
+
+  // Auto-save for saved tabs
+  useEffect(() => {
+    if (!autoSave || !activeTab.path) return;
+    if (activeTab.content === activeTab.savedContent) return;
+
+    const targetId = activeTab.id;
+    const targetPath = activeTab.path;
+    const snapshot = activeTab.content;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        lastSelfWriteRef.current.set(targetPath, Date.now());
+        await writeDocument(targetPath, snapshot);
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === targetId && t.content === snapshot
+              ? { ...t, savedContent: snapshot }
+              : t
+          )
+        );
+      } catch {
+        // Ignore transient write error
+      }
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [autoSave, activeTab.id, activeTab.path, activeTab.content, activeTab.savedContent]);
+
+  const handleSave = useCallback(
+    async (forceSaveAs = false) => {
+      let targetPath = forceSaveAs ? null : activeTab.path;
+      if (!targetPath) {
+        targetPath = await pickSavePath(activeTab.title, "md");
+        if (!targetPath) return;
+      }
+      try {
+        lastSelfWriteRef.current.set(targetPath, Date.now());
+        await writeDocument(targetPath, activeTab.content);
+        const newTitle = extractFileName(targetPath);
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === activeTab.id
+              ? {
+                  ...t,
+                  path: targetPath,
+                  title: newTitle,
+                  savedContent: activeTab.content,
+                }
+              : t
+          )
+        );
+        recordRecentFile(targetPath);
+        showToast(forceSaveAs ? "已另存为" : "已保存");
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+    [activeTab, recordRecentFile, showToast]
+  );
+
+  const handleNewTab = useCallback(() => {
+    const id = `untitled-${Date.now()}`;
+    const newTab: TabDoc = {
+      id,
+      title: "未命名.md",
+      path: null,
+      content: "",
+      savedContent: "",
+    };
+    setTabs((prev) => [...prev, newTab]);
+    setActiveTabId(id);
+  }, []);
+
+  const handleCloseTab = useCallback(
+    async (id: string) => {
+      const target = tabsRef.current.find((t) => t.id === id);
+      if (!target || tabsRef.current.length <= 1) return;
+      if (target.content !== target.savedContent) {
+        const ok = await confirmAction(
+          `文档「${target.title}」有未保存的更改，确定要关闭并放弃更改吗？`,
+          "关闭未保存标签页"
+        );
+        if (!ok) return;
+      }
+      setTabs((prev) => {
+        if (prev.length <= 1) return prev;
+        const idx = prev.findIndex((t) => t.id === id);
+        const next = prev.filter((t) => t.id !== id);
+        if (activeTabId === id) {
+          const fallback = next[Math.max(0, idx - 1)] ?? next[0];
+          setActiveTabId(fallback.id);
+        }
+        return next;
+      });
+    },
+    [activeTabId]
+  );
+
+  const handleOpenFileDialog = useCallback(async () => {
+    const selected = await pickMarkdownFile();
+    if (selected) {
+      await openFileByPath(selected);
+    }
+  }, [openFileByPath]);
+
+  const handleOpenFolder = useCallback(async () => {
+    const dir = await pickWorkspaceFolder();
+    if (dir) {
+      await loadFolder(dir);
+    }
+  }, [loadFolder]);
+
+  const handleExportHtml = useCallback(async () => {
+    const defaultName =
+      activeTab.title.replace(/\.(md|markdown|txt)$/i, "") + ".html";
+    const outPath = await pickSavePath(defaultName, "html");
+    if (!outPath) return;
+    try {
+      await exportHtmlFile(
+        outPath,
+        activeTab.title,
+        activeTab.content,
+        resolvedTheme === "dark"
+      );
+      showToast("已导出 HTML");
+    } catch (err) {
+      showToast(String(err));
+    }
+  }, [activeTab, resolvedTheme, showToast]);
+
+  const handleExportTypst = useCallback(
+    async (asPdf = false) => {
+      const ext = asPdf ? "pdf" : "typ";
+      const defaultName =
+        activeTab.title.replace(/\.(md|markdown|txt)$/i, "") + `.${ext}`;
+      const outPath = await pickSavePath(defaultName, ext);
+      if (!outPath) return;
+      try {
+        const msg = await exportTypstFile(outPath, activeTab.title, activeTab.content);
+        showToast(msg);
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+    [activeTab, showToast]
+  );
+
+  const handlePrintPdf = useCallback(async () => {
+    try {
+      const rawHtml = await renderMarkdownHtml(activeTab.content);
+      const doc = new DOMParser().parseFromString(rawHtml, "text/html");
+      doc.querySelectorAll<HTMLImageElement>("img[src]").forEach((img) => {
+        const src = img.getAttribute("src");
+        if (src) img.src = resolveImageSrc(src, activeTab.path);
+      });
+      setPrintHtml(doc.body.innerHTML);
+      window.setTimeout(() => {
+        window.print();
+        window.setTimeout(() => setPrintHtml(null), 500);
+      }, 80);
+    } catch {
+      window.print();
+    }
+  }, [activeTab.content, activeTab.path]);
+
+  const handleCycleMode = useCallback(() => {
+    setMode((prev) =>
+      prev === "wysiwyg" ? "split" : prev === "split" ? "source" : "wysiwyg"
+    );
+  }, []);
+
+  const handleStartResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = sidebarWidth;
+      const onMove = (ev: MouseEvent) => {
+        const next = Math.max(180, Math.min(420, startW + (ev.clientX - startX)));
+        setSidebarWidth(next);
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [sidebarWidth]
+  );
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = isMac ? e.metaKey : e.ctrlKey;
+      if (!mod) return;
+
+      const key = e.key.toLowerCase();
+      if (key === "s" && e.shiftKey) {
+        e.preventDefault();
+        handleSave(true);
+      } else if (key === "s") {
+        e.preventDefault();
+        handleSave(false);
+      } else if (key === "o") {
+        e.preventDefault();
+        handleOpenFileDialog();
+      } else if (key === "n") {
+        e.preventDefault();
+        handleNewTab();
+      } else if (key === "w") {
+        if (tabsRef.current.length > 1) {
+          e.preventDefault();
+          handleCloseTab(activeTabId);
+        }
+      } else if (key === "p") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (key === "f" && e.shiftKey) {
+        e.preventDefault();
+        setFocusMode((v) => !v);
+      } else if (key === "\\") {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if (key === "/") {
+        e.preventDefault();
+        handleCycleMode();
+      } else if (key === "=" || key === "+") {
+        e.preventDefault();
+        setFontSize((s) => Math.min(24, s + 1));
+      } else if (key === "-") {
+        e.preventDefault();
+        setFontSize((s) => Math.max(12, s - 1));
+      } else if (key === "0") {
+        e.preventDefault();
+        setFontSize(16);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    isMac,
+    activeTabId,
+    handleSave,
+    handleOpenFileDialog,
+    handleNewTab,
+    handleCloseTab,
+    handleCycleMode,
+  ]);
+
+  const handleDocChange = useCallback(
+    (nextValue: string) => {
+      setTabs((prev) =>
+        prev.map((t) => (t.id === activeTab.id ? { ...t, content: nextValue } : t))
+      );
+    },
+    [activeTab.id]
+  );
+
+  const handleFormat = useCallback((action: FormatAction) => {
+    editorRef.current?.applyFormat(action);
+  }, []);
+
+  const handleFileRenamed = useCallback((oldPath: string, newPath: string) => {
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.path === oldPath
+          ? { ...t, path: newPath, title: extractFileName(newPath) }
+          : t
+      )
+    );
+  }, []);
+
+  const handleFileDeleted = useCallback(
+    (path: string) => {
+      const target = tabsRef.current.find((t) => t.path === path);
+      if (target) {
+        setTabs((prev) => {
+          if (prev.length <= 1) return prev;
+          const idx = prev.findIndex((t) => t.id === target.id);
+          const next = prev.filter((t) => t.id !== target.id);
+          if (activeTabId === target.id) {
+            const fallback = next[Math.max(0, idx - 1)] ?? next[0];
+            setActiveTabId(fallback.id);
+          }
+          return next;
+        });
+      }
+    },
+    [activeTabId]
+  );
+
+  return (
+    <div className="kerno-app">
+      <TitleBar
+        isMac={isMac}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        focusMode={focusMode}
+        onToggleFocus={() => setFocusMode((v) => !v)}
+        onOpenPalette={() => setPaletteOpen(true)}
+        tabs={tabs}
+        activeTabId={activeTab.id}
+        onSelectTab={setActiveTabId}
+        onCloseTab={handleCloseTab}
+        onNewTab={handleNewTab}
+        onOpenFile={handleOpenFileDialog}
+        onSaveFile={() => handleSave(false)}
+        mode={mode}
+        onChangeMode={setMode}
+        themePref={themePref}
+        onChangeTheme={setThemePref}
+      />
+
+      <div className="kerno-body">
+        <Sidebar
+          open={sidebarOpen}
+          width={sidebarWidth}
+          outline={outline}
+          activeLine={activeLine}
+          onJumpToLine={(line) => editorRef.current?.scrollToLine(line)}
+          workspaceRoot={workspaceRoot}
+          fileTree={fileTree}
+          activeFilePath={activeTab.path}
+          activeContent={activeTab.content}
+          onOpenFolder={handleOpenFolder}
+          onRefreshFolder={() => workspaceRoot && loadFolder(workspaceRoot)}
+          onSelectFile={(path, line) => openFileByPath(path, line)}
+          onOpenWikiLink={handleOpenWikiLink}
+          onFileRenamed={handleFileRenamed}
+          onFileDeleted={handleFileDeleted}
+          onNotify={showToast}
+        />
+        {sidebarOpen && (
+          <div
+            className="kerno-sidebar-resizer"
+            onMouseDown={handleStartResize}
+            title="拖动调节侧边栏宽度"
+          />
+        )}
+
+        <main className={`kerno-main ${mode === "split" ? "is-split" : ""}`}>
+          <MarkdownEditor
+            ref={editorRef}
+            docId={activeTab.id}
+            docPath={activeTab.path}
+            value={activeTab.content}
+            mode={mode}
+            theme={resolvedTheme}
+            focusMode={focusMode}
+            typewriterMode={typewriterMode}
+            fontSize={fontSize}
+            fontFamily={fontFamily}
+            onChange={handleDocChange}
+            onScrollRatio={mode === "split" ? setScrollRatio : undefined}
+            onActiveLineChange={setActiveLine}
+            onOpenWikiLink={handleOpenWikiLink}
+            onNotify={showToast}
+          />
+          {mode === "split" && (
+            <PreviewPane
+              content={activeTab.content}
+              docPath={activeTab.path}
+              theme={resolvedTheme}
+              scrollRatio={scrollRatio}
+            />
+          )}
+        </main>
+      </div>
+
+      {printHtml !== null && (
+        <article
+          className="kerno-print-only kerno-preview-content"
+          dangerouslySetInnerHTML={{ __html: printHtml }}
+        />
+      )}
+
+      <StatusBar
+        stats={stats}
+        autoSave={autoSave}
+        onToggleAutoSave={() => setAutoSave((v) => !v)}
+        typewriterMode={typewriterMode}
+        onToggleTypewriter={() => setTypewriterMode((v) => !v)}
+        fontSize={fontSize}
+        onResetZoom={() => setFontSize(16)}
+        onFormat={handleFormat}
+        onExportHtml={handleExportHtml}
+        onExportTypst={() => handleExportTypst(false)}
+        onPrintPdf={handlePrintPdf}
+        statusMessage={statusMessage}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        fileTree={fileTree}
+        recentFiles={recentFiles}
+        onOpenFile={(p) => openFileByPath(p)}
+        onNewFile={handleNewTab}
+        onSaveAs={() => handleSave(true)}
+        onOpenFolder={handleOpenFolder}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onToggleFocus={() => setFocusMode((v) => !v)}
+        onToggleTypewriter={() => setTypewriterMode((v) => !v)}
+        onChangeMode={setMode}
+        onChangeTheme={setThemePref}
+        onChangeFontFamily={setFontFamily}
+        onExportHtml={handleExportHtml}
+        onExportTypst={handleExportTypst}
+        onPrintPdf={handlePrintPdf}
+      />
+    </div>
+  );
+}
+
+export default App;

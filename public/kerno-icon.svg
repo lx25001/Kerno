@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F6F5F0"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#141413" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+  <!-- Minimalist rounded paper card -->
+  <rect x="40" y="40" width="432" height="432" rx="96" fill="url(#paper)" stroke="#E5E3DC" stroke-width="6" filter="url(#cardShadow)"/>
+  <!-- Refined serif K glyph (editorial typography) -->
+  <g fill="#1A1A19">
+    <!-- Vertical stem -->
+    <rect x="148" y="138" width="32" height="236" rx="2"/>
+    <!-- Top & bottom subtle serifs on stem -->
+    <rect x="132" y="138" width="64" height="10" rx="2"/>
+    <rect x="132" y="364" width="64" height="10" rx="2"/>
+    <!-- Upper diagonal arm -->
+    <polygon points="180,256 296,138 334,138 206,266"/>
+    <!-- Upper arm serif -->
+    <rect x="282" y="138" width="60" height="10" rx="2"/>
+    <!-- Lower diagonal leg -->
+    <polygon points="212,238 242,226 340,374 302,374"/>
+    <!-- Lower leg serif -->
+    <rect x="290" y="364" width="62" height="10" rx="2"/>
+  </g>
+  <!-- Signature Rust-vermilion cursor bar -->
+  <rect x="366" y="142" width="14" height="228" rx="7" fill="#D9532F"/>
+</svg>

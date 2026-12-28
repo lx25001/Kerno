@@ -1,0 +1,1515 @@
+:root,
+[data-theme="light"] {
+  --bg-canvas: #fcfbf9;
+  --bg-sidebar: #f4f3ee;
+  --bg-titlebar: #f7f6f2;
+  --bg-elevated: #ffffff;
+  --bg-hover: rgba(26, 26, 25, 0.055);
+  --bg-active: rgba(217, 83, 47, 0.11);
+  --bg-code: #f2f1eb;
+  --bg-selection: rgba(217, 83, 47, 0.18);
+
+  --fg-primary: #222220;
+  --fg-strong: #141413;
+  --fg-muted: #6e6c65;
+  --fg-faint: #a19e95;
+
+  --border: #e6e4dc;
+  --border-subtle: #eeece5;
+
+  --accent: #d9532f;
+  --accent-hover: #c14524;
+  --code-fg: #b84225;
+
+  --syn-keyword: #9d3b7d;
+  --syn-string: #2c7a4b;
+  --syn-number: #b35c1e;
+  --syn-fn: #2659a6;
+  --syn-type: #1f7a7a;
+
+  --shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #171716;
+  --bg-sidebar: #1d1d1b;
+  --bg-titlebar: #1a1a18;
+  --bg-elevated: #232321;
+  --bg-hover: rgba(255, 255, 255, 0.065);
+  --bg-active: rgba(232, 107, 72, 0.16);
+  --bg-code: #21211f;
+  --bg-selection: rgba(232, 107, 72, 0.25);
+
+  --fg-primary: #e4e2dc;
+  --fg-strong: #f5f4f0;
+  --fg-muted: #a8a69e;
+  --fg-faint: #737169;
+
+  --border: #2c2c29;
+  --border-subtle: #242421;
+
+  --accent: #e86b48;
+  --accent-hover: #f07e5d;
+  --code-fg: #ef8b6d;
+
+  --syn-keyword: #d28cd9;
+  --syn-string: #7cc48e;
+  --syn-number: #e0a067;
+  --syn-fn: #7cb0f2;
+  --syn-type: #69c5c5;
+
+  --shadow-subtle: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.kerno-app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+/* ==================== Titlebar ==================== */
+.kerno-titlebar {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--bg-titlebar);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 6px 0 10px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kerno-titlebar.is-mac {
+  padding-left: 78px;
+  padding-right: 12px;
+}
+
+.kerno-titlebar-left,
+.kerno-titlebar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.kerno-brand {
+  display: flex;
+  align-items: center;
+  margin-right: 4px;
+}
+
+.kerno-brand-icon {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.kerno-icon-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.kerno-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.kerno-icon-btn.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+/* Tabs */
+.kerno-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.kerno-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.kerno-tab {
+  height: 28px;
+  max-width: 200px;
+  padding: 0 8px 0 10px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+  flex-shrink: 0;
+}
+
+.kerno-tab:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.kerno-tab.is-active {
+  background: var(--bg-canvas);
+  color: var(--fg-strong);
+  font-weight: 500;
+  box-shadow: var(--shadow-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.kerno-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kerno-tab-dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.kerno-tab-close {
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-faint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.kerno-tab-close:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+/* Mode switch */
+.kerno-mode-group {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-hover);
+  padding: 2px;
+  border-radius: 7px;
+  gap: 1px;
+  margin-right: 4px;
+}
+
+.kerno-mode-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 120ms ease;
+}
+
+.kerno-mode-btn:hover {
+  color: var(--fg-strong);
+}
+
+.kerno-mode-btn.is-active {
+  background: var(--bg-elevated);
+  color: var(--fg-strong);
+  font-weight: 500;
+  box-shadow: var(--shadow-subtle);
+}
+
+/* Windows custom window controls */
+.kerno-win-controls {
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+  height: 40px;
+}
+
+.kerno-win-btn {
+  width: 40px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.kerno-win-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.kerno-win-btn.is-close:hover {
+  background: #d94336;
+  color: #ffffff;
+}
+
+/* ==================== Workspace Layout ==================== */
+.kerno-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Sidebar */
+.kerno-sidebar {
+  width: 248px;
+  flex-shrink: 0;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kerno-sidebar-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 8px 8px 6px;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kerno-sidebar-tab {
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.kerno-sidebar-tab:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.kerno-sidebar-tab.is-active {
+  background: var(--bg-elevated);
+  color: var(--fg-strong);
+  font-weight: 500;
+  box-shadow: var(--shadow-subtle);
+}
+
+.kerno-sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 6px;
+}
+
+.kerno-empty-hint {
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  line-height: 1.7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.kerno-empty-hint span {
+  font-size: 11.5px;
+  color: var(--fg-faint);
+}
+
+.kerno-primary-btn {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--fg-strong);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.kerno-primary-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Outline */
+.kerno-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.kerno-outline-item {
+  width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  text-align: left;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kerno-outline-item:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.kerno-outline-item.level-1 {
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.kerno-outline-item.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Workspace File Tree */
+.kerno-workspace-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 8px;
+  gap: 6px;
+}
+
+.kerno-workspace-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kerno-workspace-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.kerno-new-file-form {
+  padding: 0 4px 8px;
+}
+
+.kerno-new-file-form input,
+.kerno-search-box input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  padding: 6px 8px;
+  outline: none;
+}
+
+.kerno-new-file-form input:focus,
+.kerno-search-box:focus-within {
+  border-color: var(--accent);
+}
+
+.kerno-tree-row {
+  width: 100%;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kerno-tree-row:hover {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+
+.kerno-tree-row.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.kerno-tree-icon,
+.kerno-tree-folder-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.kerno-tree-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Search */
+.kerno-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  margin: 0 4px 8px;
+}
+
+.kerno-search-box input {
+  border: none;
+  background: transparent;
+  padding: 6px 0;
+}
+
+.kerno-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kerno-search-item {
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kerno-search-item:hover {
+  background: var(--bg-hover);
+}
+
+.kerno-search-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  margin-bottom: 2px;
+}
+
+.kerno-search-meta span:last-child {
+  color: var(--fg-faint);
+  font-weight: 400;
+}
+
+.kerno-search-snippet {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==================== Main Writing Canvas ==================== */
+.kerno-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.kerno-main.is-split .kerno-editor-host {
+  width: 50%;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.kerno-editor-host {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  user-select: text;
+}
+
+.kerno-editor-host .cm-editor {
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  outline: none;
+}
+
+.kerno-editor-host .cm-scroller {
+  overflow-y: auto;
+  padding: 40px 24px 120px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.kerno-editor-host.is-source .cm-scroller {
+  padding: 20px 16px 100px;
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.kerno-editor-host.is-wysiwyg .cm-content {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 0 16px;
+  caret-color: var(--accent);
+}
+
+.kerno-editor-host .cm-cursor,
+.kerno-editor-host .cm-dropCursor {
+  border-left: 2px solid var(--accent);
+}
+
+.kerno-editor-host .cm-selectionBackground,
+.kerno-editor-host.cm-focused .cm-selectionBackground,
+.kerno-editor-host ::selection {
+  background: var(--bg-selection) !important;
+}
+
+.kerno-editor-host .cm-gutters {
+  background: var(--bg-canvas);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--fg-faint);
+}
+
+.kerno-editor-host .cm-activeLine {
+  background: var(--bg-hover);
+}
+
+/* Typora-grade Live Preview Typography */
+.kerno-cm-h1 {
+  font-size: 2em;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  padding-top: 0.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 0.2em;
+  color: var(--fg-strong);
+}
+
+.kerno-cm-h2 {
+  font-size: 1.52em;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  padding-top: 0.5em;
+  color: var(--fg-strong);
+}
+
+.kerno-cm-h3 {
+  font-size: 1.25em;
+  font-weight: 620;
+  line-height: 1.4;
+  padding-top: 0.35em;
+  color: var(--fg-strong);
+}
+
+.kerno-cm-h4 {
+  font-size: 1.1em;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.kerno-cm-h5,
+.kerno-cm-h6 {
+  font-size: 1em;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.kerno-cm-strong {
+  font-weight: 680;
+  color: var(--fg-strong);
+}
+
+.kerno-cm-em {
+  font-style: italic;
+}
+
+.kerno-cm-strike {
+  text-decoration: line-through;
+  color: var(--fg-muted);
+}
+
+.kerno-cm-inline-code {
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 0.87em;
+  background: var(--bg-code);
+  color: var(--code-fg);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.kerno-cm-quote {
+  border-left: 3px solid var(--accent);
+  padding-left: 14px !important;
+  color: var(--fg-muted);
+}
+
+.kerno-cm-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: rgba(217, 83, 47, 0.38);
+  text-underline-offset: 3px;
+}
+
+.kerno-cm-codeblock {
+  background: var(--bg-code);
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  line-height: 1.65;
+  padding-left: 16px !important;
+  padding-right: 16px !important;
+}
+
+.kerno-cm-codeblock-start {
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+  padding-top: 8px;
+}
+
+.kerno-cm-codeblock-end {
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+  padding-bottom: 8px;
+}
+
+.kerno-cm-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  vertical-align: -2px;
+  margin-right: 4px;
+  cursor: pointer;
+}
+
+.kerno-cm-hr {
+  height: 1px;
+  width: 100%;
+  background: var(--border);
+  margin: 12px 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.kerno-cm-math-inline {
+  padding: 0 2px;
+}
+
+.kerno-cm-math-block {
+  display: block;
+  text-align: center;
+  padding: 14px 0;
+  overflow-x: auto;
+}
+
+.kerno-cm-mermaid {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+  margin: 10px 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.kerno-cm-mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.kerno-cm-mermaid.is-error {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+/* ==================== Split Preview Pane ==================== */
+.kerno-preview-pane {
+  width: 50%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 40px 32px 120px;
+  background: var(--bg-canvas);
+  user-select: text;
+}
+
+.kerno-preview-content {
+  max-width: 760px;
+  margin: 0 auto;
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+.kerno-preview-content h1,
+.kerno-preview-content h2,
+.kerno-preview-content h3 {
+  color: var(--fg-strong);
+  margin-top: 1.5em;
+  margin-bottom: 0.6em;
+  line-height: 1.3;
+}
+
+.kerno-preview-content h1 {
+  font-size: 2em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kerno-preview-content blockquote {
+  margin: 1.2em 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--accent);
+  color: var(--fg-muted);
+}
+
+.kerno-preview-content code {
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 0.87em;
+  background: var(--bg-code);
+  color: var(--code-fg);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.kerno-preview-content pre {
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+}
+
+.kerno-preview-content pre code {
+  background: transparent;
+  color: var(--fg-primary);
+  padding: 0;
+}
+
+.kerno-preview-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.3em 0;
+}
+
+.kerno-preview-content th,
+.kerno-preview-content td {
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.kerno-preview-content th {
+  background: var(--bg-code);
+  font-weight: 600;
+}
+
+.kerno-preview-content hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1.8em 0;
+}
+
+.kerno-preview-content a {
+  color: var(--accent);
+}
+
+/* ==================== Status Bar ==================== */
+.kerno-statusbar {
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  background: var(--bg-titlebar);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.kerno-statusbar-left,
+.kerno-statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kerno-mini-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.kerno-mini-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.kerno-status-pill {
+  height: 21px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.kerno-status-pill:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.kerno-status-pill.is-active {
+  color: var(--accent);
+}
+
+.kerno-status-toast {
+  color: var(--accent);
+  margin-right: 6px;
+}
+
+.kerno-stat-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+.kerno-stat-item {
+  padding: 0 4px;
+  color: var(--fg-muted);
+}
+
+/* Scrollbar refinement */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-faint);
+}
+
+.kerno-print-only {
+  display: none;
+}
+
+@media print {
+  html,
+  body,
+  #root,
+  .kerno-app {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+  .kerno-titlebar,
+  .kerno-sidebar,
+  .kerno-sidebar-resizer,
+  .kerno-statusbar,
+  .kerno-body {
+    display: none !important;
+  }
+  .kerno-print-only {
+    display: block !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+}
+
+/* ==================== Theme Selector Popover ==================== */
+.kerno-theme-wrap {
+  position: relative;
+}
+
+.kerno-theme-menu {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  width: 144px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kerno-theme-option {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.kerno-theme-option:hover {
+  background: var(--bg-hover);
+}
+
+.kerno-theme-option.is-active {
+  background: var(--bg-active);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.kerno-theme-option-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* ==================== Sidebar Resizer & Tree Actions ==================== */
+.kerno-sidebar-resizer {
+  width: 4px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.kerno-sidebar-resizer:hover {
+  background: var(--accent);
+  opacity: 0.45;
+}
+
+.kerno-tree-actions {
+  margin-left: auto;
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.kerno-tree-row:hover .kerno-tree-actions {
+  display: inline-flex;
+}
+
+.kerno-tree-action-btn {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.kerno-tree-action-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.kerno-tree-action-btn.is-danger:hover {
+  color: #d94336;
+}
+
+.kerno-inline-rename {
+  padding-right: 8px;
+  margin: 2px 0;
+}
+
+.kerno-inline-rename input {
+  width: 100%;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  padding: 3px 6px;
+  outline: none;
+}
+
+/* ==================== Inline Image & Focus Mode ==================== */
+.kerno-cm-image-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 10px 0;
+  max-width: 100%;
+}
+
+.kerno-cm-image {
+  max-width: 100%;
+  max-height: 460px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-subtle);
+}
+
+.kerno-cm-image-caption {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.kerno-editor-host.is-focus-mode .cm-line,
+.kerno-editor-host.is-focus-mode .kerno-cm-table-wrap,
+.kerno-editor-host.is-focus-mode .kerno-cm-math-block,
+.kerno-editor-host.is-focus-mode .kerno-cm-mermaid {
+  opacity: 0.28;
+  transition: opacity 150ms ease;
+}
+
+.kerno-editor-host.is-focus-mode .cm-line.kerno-cm-focus-active {
+  opacity: 1;
+}
+
+/* ==================== Command Palette ==================== */
+.kerno-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.28);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 84px;
+  z-index: 100;
+}
+
+.kerno-palette {
+  width: 520px;
+  max-width: calc(100vw - 32px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
+  overflow: hidden;
+}
+
+.kerno-palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--fg-muted);
+}
+
+.kerno-palette-input-row input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 14px;
+  outline: none;
+}
+
+.kerno-palette-list {
+  max-height: 340px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.kerno-palette-item {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.kerno-palette-item.is-selected {
+  background: var(--bg-active);
+  color: var(--accent);
+}
+
+.kerno-palette-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kerno-palette-hint {
+  font-size: 11px;
+  color: var(--fg-faint);
+  flex-shrink: 0;
+}
+
+/* ==================== Typography Preferences & Dynamic Zoom ==================== */
+.kerno-editor-host.is-wysiwyg .cm-scroller {
+  font-size: var(--kerno-font-size, 16px);
+}
+
+.kerno-editor-host.font-serif.is-wysiwyg .cm-scroller {
+  font-family: "Georgia", "Noto Serif CJK SC", "Songti SC", "SimSun", serif;
+}
+
+.kerno-editor-host.font-mono.is-wysiwyg .cm-scroller {
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+.kerno-editor-host.is-typewriter .cm-scroller {
+  padding-top: 32vh;
+  padding-bottom: 42vh;
+}
+
+/* ==================== Live Preview GFM Tables & Wikilinks ==================== */
+.kerno-cm-table-wrap {
+  margin: 12px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+
+.kerno-cm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+  line-height: 1.55;
+}
+
+.kerno-cm-table th,
+.kerno-cm-table td {
+  padding: 9px 13px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.kerno-cm-table th:last-child,
+.kerno-cm-table td:last-child {
+  border-right: none;
+}
+
+.kerno-cm-table tr:last-child td {
+  border-bottom: none;
+}
+
+.kerno-cm-table th {
+  background: var(--bg-code);
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.kerno-cm-wikilink {
+  color: var(--accent);
+  background: var(--bg-active);
+  padding: 1px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+/* ==================== CodeMirror Search Panel (Light & Dark) ==================== */
+.kerno-editor-host .cm-panels {
+  background: var(--bg-titlebar);
+  color: var(--fg-primary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kerno-editor-host .cm-panel.cm-search {
+  padding: 8px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.kerno-editor-host .cm-panel.cm-search input.cm-textfield {
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.kerno-editor-host .cm-panel.cm-search input.cm-textfield:focus {
+  border-color: var(--accent);
+}
+
+.kerno-editor-host .cm-panel.cm-search button.cm-button {
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 3px 9px;
+  font-size: 12px;
+  background-image: none;
+  cursor: pointer;
+}
+
+.kerno-editor-host .cm-panel.cm-search button.cm-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.kerno-editor-host .cm-panel.cm-search label {
+  color: var(--fg-muted);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kerno-editor-host .cm-panel.cm-search input[type="checkbox"] {
+  accent-color: var(--accent);
+  color-scheme: light dark;
+}
+
+[data-theme="dark"] .kerno-editor-host .cm-panel.cm-search input[type="checkbox"] {
+  color-scheme: dark;
+}
+
+.kerno-editor-host .cm-panel.cm-search [name="close"] {
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 16px;
+  padding: 2px 6px;
+}
+
+/* ==================== 5-Tab Sidebar, Backlinks & Git History ==================== */
+.kerno-sidebar-tabs.is-five {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.kerno-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  padding: 4px 6px;
+}
+
+.kerno-mini-empty {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--fg-faint);
+  line-height: 1.5;
+}
+
+.kerno-mini-empty code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--bg-code);
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: var(--fg-muted);
+}
+
+.kerno-link-item {
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-primary);
+  padding: 6px 8px;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.kerno-link-item:hover {
+  background: var(--bg-hover);
+}
+
+.kerno-link-badge {
+  font-size: 10.5px;
+  color: var(--accent);
+  background: var(--bg-active);
+  padding: 1px 6px;
+  border-radius: 99px;
+}
+
+.kerno-git-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 8px;
+}
+
+.kerno-git-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-primary);
+}
+
+.kerno-git-snapshot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.kerno-git-snapshot input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-canvas);
+  color: var(--fg-primary);
+  font-size: 12px;
+  padding: 5px 8px;
+  outline: none;
+}
+
+.kerno-git-snapshot input:focus {
+  border-color: var(--accent);
+}
+
+.kerno-git-snapshot-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kerno-diff-box {
+  margin: 6px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.kerno-diff-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.kerno-diff-pre {
+  margin: 0;
+  padding: 8px;
+  max-height: 220px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-primary);
+  white-space: pre;
+}
