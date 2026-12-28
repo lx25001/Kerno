@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum KernoThemePreference: String, CaseIterable, Identifiable {
     case system
@@ -20,6 +21,33 @@ enum KernoThemePreference: String, CaseIterable, Identifiable {
         case .system: return nil
         case .light: return .light
         case .dark: return .dark
+        }
+    }
+
+    var uiInterfaceStyle: UIUserInterfaceStyle {
+        switch self {
+        case .system: return .unspecified
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    /// Applies theme immediately to all active UIWindows (including open sheets, nav bars, and resetting to .unspecified for system mode).
+    @MainActor
+    func applyToWindows() {
+        let style = uiInterfaceStyle
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                UIView.transition(
+                    with: window,
+                    duration: 0.18,
+                    options: .transitionCrossDissolve,
+                    animations: {
+                        window.overrideUserInterfaceStyle = style
+                    }
+                )
+            }
         }
     }
 }

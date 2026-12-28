@@ -28,6 +28,12 @@ struct KernoApp: App {
             .environmentObject(store)
             .environmentObject(syncEngine)
             .preferredColorScheme(themePref.colorScheme)
+            .onAppear {
+                themePref.applyToWindows()
+            }
+            .onChange(of: themePrefRaw) { _, newValue in
+                (KernoThemePreference(rawValue: newValue) ?? .system).applyToWindows()
+            }
             .onOpenURL { url in
                 store.importExternalURL(url)
             }
