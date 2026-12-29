@@ -478,9 +478,18 @@ export interface SyncPublicConfig {
   device_id: string;
   device_name: string;
   has_token: boolean;
+  has_e2ee: boolean;
   last_sync_ms: number | null;
   last_error: string | null;
   tracked_files: number;
+}
+
+export interface SyncDeviceInfo {
+  device_id: string;
+  device_name: string;
+  revoked: boolean;
+  registered_at_ms: number;
+  last_seen_ms: number;
 }
 
 export interface SyncReport {
@@ -501,6 +510,7 @@ export async function syncGetStatus(): Promise<SyncPublicConfig> {
       device_id: "browser-dev",
       device_name: "Browser",
       has_token: false,
+      has_e2ee: false,
       last_sync_ms: null,
       last_error: null,
       tracked_files: 0,
@@ -513,18 +523,28 @@ export async function syncConfigure(
   enabled: boolean,
   serverUrl: string,
   token: string | null,
-  deviceName: string
+  deviceName: string,
+  e2eePassphrase?: string | null
 ): Promise<SyncPublicConfig> {
   return invoke<SyncPublicConfig>("sync_configure", {
     enabled,
     serverUrl,
     token,
     deviceName,
+    e2eePassphrase: e2eePassphrase ?? null,
   });
 }
 
 export async function syncNow(root: string): Promise<SyncReport> {
   return invoke<SyncReport>("sync_now", { root });
+}
+
+export async function syncListDevices(): Promise<SyncDeviceInfo[]> {
+  return invoke<SyncDeviceInfo[]>("sync_list_devices");
+}
+
+export async function syncRevokeDevice(deviceId: string): Promise<void> {
+  return invoke<void>("sync_revoke_device", { deviceId });
 }
 
 export async function pickMarkdownFile(): Promise<string | null> {

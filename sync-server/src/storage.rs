@@ -1,7 +1,7 @@
 use crate::auth::now_ms;
 use crate::protocol::{
-    ChangeFeedResponse, ConflictErrorResponse, DownloadFileResponse, SyncChangeEntry,
-    UploadFileResponse,
+    ChangeFeedResponse, ChunkUploadInitResponse, ConflictErrorResponse, DownloadFileResponse,
+    SyncChangeEntry, UploadFileResponse,
 };
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -27,8 +27,20 @@ pub enum StorageError {
     Internal(String),
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ChunkSessionMeta {
+    upload_id: String,
+    rel_path: String,
+    total_chunks: usize,
+    expected_sha256: String,
+    expected_rev: Option<String>,
+    device_id: String,
+    created_at_ms: u64,
+}
+
 pub struct VaultStorage {
     blobs_dir: PathBuf,
+    chunks_dir: PathBuf,
     manifest_path: PathBuf,
     state: Mutex<VaultManifest>,
 }
@@ -107,7 +119,9 @@ fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), StorageError> {
 impl VaultStorage {
     pub fn open(data_dir: &Path) -> Result<Self, String> {
         let blobs_dir = data_dir.join("blobs");
+        let chunks_dir = data_dir.join("chunks");
         fs::create_dir_all(&blobs_dir).map_err(|e| format!("创建 blobs 目录失败: {e}"))?;
+        fs::create_dir_all(&chunks_dir).map_err(|e| format!("创建 chunks 目录失败: {e}"))?;
         let manifest_path = data_dir.join("manifest.json");
         let manifest = if manifest_path.exists() {
             let raw = fs::read_to_string(&manifest_path)
@@ -119,6 +133,7 @@ impl VaultStorage {
         };
         Ok(Self {
             blobs_dir,
+            chunks_dir,
             manifest_path,
             state: Mutex::new(manifest),
         })
@@ -315,5 +330,125 @@ impl VaultStorage {
             rev,
             sha256: String::new(),
         })
+    }
+
+    pub fn init_chunk_upload(
+        &self,
+        raw_path: &str,
+        total_chunks: usize,
+        expected_sha256: &str,
+        expected_rev: Option<String>,
+        device_id: &str,
+    ) -> Result<ChunkUploadInitResponse, StorageError> {
+        let rel = validate_rel_path(raw_path)?;
+        if total_chunks == 0 || total_chunks > 256 {
+            return Err(StorageError::BadRequest(
+                "分块数量必须在 1..=256 之间".into(),
+            ));
+        }
+        let clean_sha = expected_sha256.trim().to_ascii_lowercase();
+        if clean_sha.len() != 64 || !clean_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(StorageError::BadRequest("无效的 expected_sha256".into()));
+        }
+        // Deterministic upload_id per (rel_path, expected_sha256) so disconnected clients can resume!
+        let upload_id = sha256_hex(format!("{rel}:{clean_sha}").as_bytes())[..24].to_string();
+        let sess_dir = self.chunks_dir.join(&upload_id);
+        fs::create_dir_all(&sess_dir)
+            .map_err(|e| StorageError::Internal(format!("创建分块会话目录失败: {e}")))?;
+
+        let meta_path = sess_dir.join("meta.json");
+        if !meta_path.exists() {
+            let meta = ChunkSessionMeta {
+                upload_id: upload_id.clone(),
+                rel_path: rel,
+                total_chunks,
+                expected_sha256: clean_sha,
+                expected_rev,
+                device_id: device_id.to_string(),
+                created_at_ms: now_ms(),
+            };
+            let json = serde_json::to_vec_pretty(&meta)
+                .map_err(|e| StorageError::Internal(format!("序列化分块元数据失败: {e}")))?;
+            atomic_write_bytes(&meta_path, &json)?;
+        }
+
+        let mut received = Vec::new();
+        for idx in 0..total_chunks {
+            if sess_dir.join(format!("{idx}.part")).is_file() {
+                received.push(idx);
+            }
+        }
+        Ok(ChunkUploadInitResponse {
+            upload_id,
+            received_chunks: received,
+        })
+    }
+
+    pub fn put_chunk(
+        &self,
+        upload_id: &str,
+        index: usize,
+        chunk_base64: &str,
+        chunk_sha256: &str,
+    ) -> Result<(), StorageError> {
+        if upload_id.len() != 24 || !upload_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(StorageError::BadRequest("无效的 upload_id".into()));
+        }
+        let sess_dir = self.chunks_dir.join(upload_id);
+        let meta_path = sess_dir.join("meta.json");
+        let meta_raw = fs::read_to_string(&meta_path)
+            .map_err(|_| StorageError::NotFound("分块上传会话不存在".into()))?;
+        let meta: ChunkSessionMeta = serde_json::from_str(&meta_raw)
+            .map_err(|e| StorageError::Internal(format!("解析分块元数据失败: {e}")))?;
+        if index >= meta.total_chunks {
+            return Err(StorageError::BadRequest("分块索引越界".into()));
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(chunk_base64)
+            .map_err(|e| StorageError::BadRequest(format!("分块 Base64 解码失败: {e}")))?;
+        if sha256_hex(&bytes) != chunk_sha256.trim().to_ascii_lowercase() {
+            return Err(StorageError::BadRequest("分块 SHA-256 校验失败".into()));
+        }
+        atomic_write_bytes(&sess_dir.join(format!("{index}.part")), &bytes)
+    }
+
+    pub fn commit_chunk_upload(
+        &self,
+        upload_id: &str,
+        device_id: &str,
+    ) -> Result<UploadFileResponse, StorageError> {
+        if upload_id.len() != 24 || !upload_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(StorageError::BadRequest("无效的 upload_id".into()));
+        }
+        let sess_dir = self.chunks_dir.join(upload_id);
+        let meta_path = sess_dir.join("meta.json");
+        let meta_raw = fs::read_to_string(&meta_path)
+            .map_err(|_| StorageError::NotFound("分块上传会话不存在".into()))?;
+        let meta: ChunkSessionMeta = serde_json::from_str(&meta_raw)
+            .map_err(|e| StorageError::Internal(format!("解析分块元数据失败: {e}")))?;
+
+        let mut combined = Vec::new();
+        for idx in 0..meta.total_chunks {
+            let part_path = sess_dir.join(format!("{idx}.part"));
+            let part = fs::read(&part_path)
+                .map_err(|_| StorageError::BadRequest(format!("缺少分块 #{idx}")))?;
+            if combined.len() + part.len() > MAX_BLOB_BYTES {
+                return Err(StorageError::BadRequest("合并文件超过 20 MiB 上限".into()));
+            }
+            combined.extend_from_slice(&part);
+        }
+
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&combined);
+        let res = self.upload_file(
+            &meta.rel_path,
+            &b64,
+            &meta.expected_sha256,
+            meta.expected_rev.as_deref(),
+            device_id,
+        );
+        if res.is_ok() {
+            let _ = fs::remove_dir_all(&sess_dir);
+        }
+        res
     }
 }

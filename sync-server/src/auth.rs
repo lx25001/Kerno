@@ -20,6 +20,7 @@ pub struct AuthManager {
     master_token: String,
     devices_file: PathBuf,
     devices: Mutex<HashMap<String, DeviceRecord>>,
+    seen_nonces: Mutex<HashMap<String, u64>>,
 }
 
 impl AuthManager {
@@ -40,7 +41,51 @@ impl AuthManager {
             master_token,
             devices_file,
             devices: Mutex::new(devices),
+            seen_nonces: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Replay protection: when `X-Kerno-Timestamp` & `X-Kerno-Nonce` headers are supplied,
+    /// verifies the timestamp is within ±5 minutes and rejects any replayed nonce.
+    pub fn check_replay(
+        &self,
+        ts_header: Option<&str>,
+        nonce_header: Option<&str>,
+    ) -> Result<(), String> {
+        let (Some(ts_raw), Some(nonce)) = (ts_header, nonce_header) else {
+            return Ok(());
+        };
+        let ts_ms: u64 = ts_raw
+            .trim()
+            .parse()
+            .map_err(|_| "无效的 X-Kerno-Timestamp".to_string())?;
+        let now = now_ms();
+        let window_ms: u64 = 5 * 60 * 1000;
+        if ts_ms.abs_diff(now) > window_ms {
+            return Err("请求时间戳超出允许窗口（±5 分钟）".into());
+        }
+        let clean_nonce = nonce.trim();
+        if clean_nonce.len() < 8 || clean_nonce.len() > 128 {
+            return Err("无效的 X-Kerno-Nonce".into());
+        }
+        let mut guard = self
+            .seen_nonces
+            .lock()
+            .map_err(|_| "重放保护锁异常".to_string())?;
+        // Prune expired nonces
+        guard.retain(|_, seen_at| now.saturating_sub(*seen_at) <= window_ms);
+        if guard.contains_key(clean_nonce) {
+            return Err("检测到重放请求 (replayed nonce)".into());
+        }
+        guard.insert(clean_nonce.to_string(), now);
+        Ok(())
+    }
+
+    pub fn list_devices(&self) -> Result<Vec<DeviceRecord>, String> {
+        let guard = self.devices.lock().map_err(|_| "设备锁异常".to_string())?;
+        let mut list: Vec<DeviceRecord> = guard.values().cloned().collect();
+        list.sort_by_key(|d| std::cmp::Reverse(d.last_seen_ms));
+        Ok(list)
     }
 
     pub fn verify_bearer(&self, auth_header: Option<&str>) -> bool {

@@ -8,6 +8,7 @@ mod markdown;
 mod security;
 mod services;
 mod sync;
+mod sync_crypto;
 mod workspace;
 
 use commands::document::{
@@ -17,7 +18,9 @@ use commands::document::{
 };
 use commands::export::{export_html_file, export_typst_file};
 use commands::git::{git_file_diff, git_file_history, git_quick_snapshot};
-use commands::sync::{sync_configure, sync_get_status, sync_now};
+use commands::sync::{
+    sync_configure, sync_get_status, sync_list_devices, sync_now, sync_revoke_device,
+};
 use commands::system::{
     PendingFiles, authorize_and_emit_files, detect_os_theme, extract_file_args, get_platform_info,
     get_system_theme, get_trusted_session, grant_asset_dir, is_default_markdown_app,
@@ -129,6 +132,8 @@ pub fn run() {
             sync_get_status,
             sync_configure,
             sync_now,
+            sync_list_devices,
+            sync_revoke_device,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Kerno application");

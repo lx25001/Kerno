@@ -58,14 +58,19 @@
    - 优化后 `KnowledgeIndex` 首次冷建索引 + 检索：`23.48 ms`
    - 优化后 `KnowledgeIndex` 增量 `mtime` 热检索：**`5.26 ms`**（提速 **2.90×**）
 2. **Kerno Sync HTTP 100 文件同步（`sync-server/tests/e2e_sync.rs`）**：
-   - 100 篇文档串行 HTTP PUT + 原子落盘 + fsync + manifest 持久化：**`1015.16 ms`**（`10.15 ms/file`）
-   - 100 条增量变更游标拉取（`GET /api/v1/sync/changes?since=0`）：**`2.72 ms`**
+   - 100 篇文档串行 HTTP PUT + 原子落盘 + fsync + manifest 持久化：**`904.20 ms`**（`9.04 ms/file`）
+   - 100 条增量变更游标拉取（`GET /api/v1/sync/changes?since=0`）：**`2.50 ms`**
+3. **Kerno Sync v1.1 增强验证（本轮新增）**：
+   - **端到端加密（E2EE）**：Rust `ring` (`src-tauri/src/sync_crypto.rs`) 与 Swift `CommonCrypto` + `CryptoKit` (`ios/Kerno/Sync/SyncCrypto.swift`) 实现一致的 `PBKDF2-HMAC-SHA256 (100,000) + AES-256-GCM (KERNO_ENC_V1:)` 线格式；Rust 单元测试 `decrypts_real_ios_cryptokit_ciphertext_vector` 已验证真实 Swift 密文可被桌面端准确解密。
+   - **大文件分块断点续传 & 防重放 & 设备管理**：`sync-server/tests/e2e_sync.rs` 中 `supports_resumable_chunked_upload_device_listing_and_replay_protection` 端到端通过（4/4 E2E 通过，Clippy 0 警告）。
+   - **二进制图片附件同步**：桌面端与 iOS 端支持 `png/jpg/jpeg/gif/webp` 原子读写与同步，> 256 KiB 自动走分块续传。
+   - **全量回归**：Desktop Rust **39/39** 通过（Clippy 0 警告）、Frontend Vitest **9/9** + `tsc --noEmit` + `vite build` 通过、iOS ARM64 真机签名构建（`xcodebuild -destination generic/platform=iOS`）通过。
 
 ---
 
 ## 三、未解决问题与后续建议
 
 1. **Windows 平台真机验证**：推送后需观察 `.github/workflows/ci.yml` 中 `windows-latest` 任务结果并在 Windows 主机抽测安装包与同步流程。
-2. **端到端加密（E2EE）与大文件分块**：当前 Kerno Sync v1 依赖传输层 HTTPS + Bearer Token + SHA-256 完整性验证；0.2.x 可进一步增加客户端零知识 AES-256-GCM 内容加密与大二进制资源（图片/附件）分块断点续传。
-3. **十万级笔记持久化索引**：当前 `KnowledgeIndex` 为内存增量索引（1k–10k 篇响应毫秒级）；若未来面向 100k 篇级知识库，建议引入 SQLite FTS5 持久化索引。
-4. **桌面 E2E 与 `cargo-audit`**：建议在 CI 中加入 `rustsec/audit-check` Action 及 Tauri WebDriver E2E 回归套件。
+2. **十万级笔记持久化索引**：当前 `KnowledgeIndex` 为内存增量索引（1k–10k 篇响应毫秒级）；若未来面向 100k 篇级知识库，建议引入 SQLite FTS5 持久化索引。
+3. **桌面 E2E 与 `cargo-audit`**：建议在 CI 中加入 `rustsec/audit-check` Action 及 Tauri WebDriver E2E 回归套件。
+4. **iPhone 真机安装**：本轮执行时实体 iPhone (`🐟`) 未通过 USB/Wi-Fi 连接，已完成 `generic/platform=iOS` 真机签名构建；下次接入 iPhone 后可直接 `devicectl device install app` 推送安装。

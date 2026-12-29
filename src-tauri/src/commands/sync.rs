@@ -1,6 +1,7 @@
 use crate::security::AuthorizedPaths;
 use crate::sync::{
-    SyncPublicConfig, SyncReport, get_sync_status, save_sync_config, sync_configured_workspace,
+    SyncDeviceInfo, SyncPublicConfig, SyncReport, get_sync_status, list_sync_devices,
+    revoke_sync_device, save_sync_config, sync_configured_workspace,
 };
 use std::time::Duration;
 use tauri::State;
@@ -17,8 +18,9 @@ pub fn sync_configure(
     server_url: String,
     token: Option<String>,
     device_name: String,
+    e2ee_passphrase: Option<String>,
 ) -> Result<SyncPublicConfig, String> {
-    save_sync_config(enabled, server_url, token, device_name)
+    save_sync_config(enabled, server_url, token, device_name, e2ee_passphrase)
 }
 
 #[tauri::command]
@@ -30,7 +32,21 @@ pub async fn sync_now(
         .verify_workspace_dir(&root)?
         .to_string_lossy()
         .to_string();
-    tokio::time::timeout(Duration::from_secs(30), sync_configured_workspace(&canon))
+    tokio::time::timeout(Duration::from_secs(60), sync_configured_workspace(&canon))
         .await
         .map_err(|_| "[TIMEOUT] Kerno Sync 同步超时".to_string())?
+}
+
+#[tauri::command]
+pub async fn sync_list_devices() -> Result<Vec<SyncDeviceInfo>, String> {
+    tokio::time::timeout(Duration::from_secs(15), list_sync_devices())
+        .await
+        .map_err(|_| "[TIMEOUT] 获取同步设备列表超时".to_string())?
+}
+
+#[tauri::command]
+pub async fn sync_revoke_device(device_id: String) -> Result<(), String> {
+    tokio::time::timeout(Duration::from_secs(15), revoke_sync_device(&device_id))
+        .await
+        .map_err(|_| "[TIMEOUT] 撤销同步设备超时".to_string())?
 }

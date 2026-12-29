@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
-import { Cloud, RefreshCw, X } from "lucide-react";
+import { Cloud, Lock, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
 import { formatKernoError } from "../lib/errors";
 import {
   syncConfigure,
   syncGetStatus,
+  syncListDevices,
   syncNow,
+  syncRevokeDevice,
+  type SyncDeviceInfo,
   type SyncPublicConfig,
   type SyncReport,
 } from "../lib/tauri";
@@ -29,8 +32,24 @@ export function SyncModal({
   const [serverUrl, setServerUrl] = useState("http://127.0.0.1:8787");
   const [deviceName, setDeviceName] = useState("");
   const [token, setToken] = useState("");
+  const [e2eePassphrase, setE2eePassphrase] = useState("");
+  const [clearE2ee, setClearE2ee] = useState(false);
+  const [devices, setDevices] = useState<SyncDeviceInfo[]>([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lastReport, setLastReport] = useState<SyncReport | null>(null);
+
+  const loadDevices = async () => {
+    setLoadingDevices(true);
+    try {
+      const list = await syncListDevices();
+      setDevices(list);
+    } catch {
+      setDevices([]);
+    } finally {
+      setLoadingDevices(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -41,6 +60,13 @@ export function SyncModal({
         setServerUrl(cfg.server_url);
         setDeviceName(cfg.device_name);
         setToken("");
+        setE2eePassphrase("");
+        setClearE2ee(false);
+        if (cfg.has_token && cfg.enabled) {
+          void loadDevices();
+        } else {
+          setDevices([]);
+        }
       })
       .catch((err) => onNotify(formatKernoError(err)));
   }, [open, onNotify]);
@@ -50,15 +76,26 @@ export function SyncModal({
   const handleSave = async () => {
     setBusy(true);
     try {
+      const passArg = clearE2ee
+        ? ""
+        : e2eePassphrase.trim()
+          ? e2eePassphrase.trim()
+          : null;
       const updated = await syncConfigure(
         enabled,
         serverUrl,
         token.trim() ? token.trim() : null,
-        deviceName
+        deviceName,
+        passArg
       );
       setConfig(updated);
       setToken("");
+      setE2eePassphrase("");
+      setClearE2ee(false);
       onNotify("Kerno Sync 配置已保存");
+      if (updated.has_token && updated.enabled) {
+        void loadDevices();
+      }
     } catch (err) {
       onNotify(formatKernoError(err));
     } finally {
@@ -80,6 +117,20 @@ export function SyncModal({
         report.conflicts.length > 0 ? `、冲突副本 ${report.conflicts.length}` : ""
       }`;
       onNotify(summary);
+      void loadDevices();
+    } catch (err) {
+      onNotify(formatKernoError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevoke = async (devId: string) => {
+    setBusy(true);
+    try {
+      await syncRevokeDevice(devId);
+      onNotify(`已撤销设备 ${devId} 的同步权限`);
+      await loadDevices();
     } catch (err) {
       onNotify(formatKernoError(err));
     } finally {
@@ -91,7 +142,7 @@ export function SyncModal({
     <div className="kerno-palette-backdrop" onClick={onClose}>
       <div
         className="kerno-palette"
-        style={{ maxWidth: 460, padding: 18 }}
+        style={{ maxWidth: 500, padding: 18, maxHeight: "85vh", overflowY: "auto" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -118,7 +169,7 @@ export function SyncModal({
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
             />
-            <span>启用 Kerno Sync 跨设备同步</span>
+            <span>启用 Kerno Sync 跨设备同步（支持 Markdown + 图片资源 + 断点续传）</span>
           </label>
 
           <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -156,10 +207,116 @@ export function SyncModal({
             />
           </label>
 
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+              <Lock size={12} />
+              <span>
+                端到端加密口令 (E2EE · AES-256-GCM)
+                {config?.has_e2ee && !clearE2ee ? " — 已启用，留空保持不变" : " — 可选"}
+              </span>
+            </span>
+            <input
+              type="password"
+              value={e2eePassphrase}
+              disabled={clearE2ee}
+              onChange={(e) => setE2eePassphrase(e.target.value)}
+              placeholder={
+                config?.has_e2ee && !clearE2ee
+                  ? "••••••••••••（跨设备需一致）"
+                  : "设置零知识加密口令，服务器仅见密文"
+              }
+              style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-subtle)" }}
+            />
+            {config?.has_e2ee && (
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--fg-muted)" }}>
+                <input
+                  type="checkbox"
+                  checked={clearE2ee}
+                  onChange={(e) => setClearE2ee(e.target.checked)}
+                />
+                <span>保存时清除加密口令（关闭端到端加密）</span>
+              </label>
+            )}
+          </label>
+
           {lastReport && (
             <div style={{ fontSize: 12, color: "var(--fg-muted)", paddingTop: 4 }}>
               上次同步：上传 {lastReport.pushed} · 拉取 {lastReport.pulled} · 删除同步{" "}
               {lastReport.deleted_local + lastReport.deleted_remote} · 冲突 {lastReport.conflicts.length}
+            </div>
+          )}
+
+          {config?.has_token && (
+            <div
+              style={{
+                borderTop: "1px solid var(--border-subtle)",
+                paddingTop: 10,
+                marginTop: 4,
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontWeight: 500, fontSize: 12 }}>已授权设备管理</span>
+                <button
+                  className="kerno-status-pill"
+                  onClick={() => void loadDevices()}
+                  disabled={loadingDevices}
+                  style={{ fontSize: 11, padding: "2px 8px" }}
+                >
+                  {loadingDevices ? "刷新中…" : "刷新列表"}
+                </button>
+              </div>
+              {devices.length === 0 ? (
+                <div style={{ fontSize: 12, color: "var(--fg-muted)" }}>
+                  暂无已注册设备记录（完成首次同步后显示）
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {devices.map((dev) => {
+                    const isSelf = dev.device_id === config.device_id;
+                    return (
+                      <div
+                        key={dev.device_id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "6px 8px",
+                          borderRadius: 6,
+                          border: "1px solid var(--border-subtle)",
+                          fontSize: 12,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 500 }}>
+                            {dev.device_name}
+                            {isSelf ? "（当前设备）" : ""}
+                            {dev.revoked && (
+                              <span style={{ color: "#e5484d", marginLeft: 6 }}>
+                                <ShieldAlert size={11} style={{ verticalAlign: "middle" }} /> 已撤销
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 11, color: "var(--fg-muted)" }}>{dev.device_id}</div>
+                        </div>
+                        {!dev.revoked && !isSelf && (
+                          <button
+                            className="kerno-icon-btn"
+                            title="撤销此设备同步权限"
+                            disabled={busy}
+                            onClick={() => void handleRevoke(dev.device_id)}
+                            style={{ color: "#e5484d" }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 

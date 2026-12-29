@@ -1,12 +1,17 @@
-use crate::workspace::{delete_entry, is_supported_doc, read_text_file, write_text_file};
+use crate::sync_crypto::{decrypt_payload, encrypt_payload, generate_nonce_hex};
+use crate::workspace::{delete_entry, is_supported_doc, write_text_file};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use walkdir::WalkDir;
+
+const CHUNK_UPLOAD_THRESHOLD: usize = 256 * 1024; // 256 KiB
+const MAX_SYNC_FILE_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncPublicConfig {
@@ -15,9 +20,19 @@ pub struct SyncPublicConfig {
     pub device_id: String,
     pub device_name: String,
     pub has_token: bool,
+    pub has_e2ee: bool,
     pub last_sync_ms: Option<u64>,
     pub last_error: Option<String>,
     pub tracked_files: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncDeviceInfo {
+    pub device_id: String,
+    pub device_name: String,
+    pub revoked: bool,
+    pub registered_at_ms: u64,
+    pub last_seen_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -27,12 +42,18 @@ struct StoredCredentials {
     token: String,
     device_id: String,
     device_name: String,
+    #[serde(default)]
+    e2ee_passphrase: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SyncedFileMeta {
     rel_path: String,
+    /// SHA-256 of the local plaintext file bytes.
     base_sha256: String,
+    /// SHA-256 of the remote wire bytes (equals ciphertext SHA-256 when E2EE is enabled).
+    #[serde(default)]
+    remote_sha256: Option<String>,
     remote_rev: String,
     last_synced_ms: u64,
 }
@@ -85,6 +106,17 @@ struct UploadFileResponse {
     sha256: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct ChunkUploadInitResponse {
+    upload_id: String,
+    received_chunks: Vec<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeviceListResponse {
+    devices: Vec<SyncDeviceInfo>,
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -100,6 +132,17 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+fn with_auth_headers(
+    req: reqwest::RequestBuilder,
+    token: &str,
+    device_id: &str,
+) -> reqwest::RequestBuilder {
+    req.bearer_auth(token)
+        .header("X-Kerno-Device-Id", device_id)
+        .header("X-Kerno-Timestamp", now_ms().to_string())
+        .header("X-Kerno-Nonce", generate_nonce_hex())
 }
 
 fn default_sync_dir() -> Option<PathBuf> {
@@ -137,6 +180,7 @@ fn default_credentials() -> StoredCredentials {
         token: String::new(),
         device_id: generate_device_id(),
         device_name: format!("Kerno-{}", std::env::consts::OS),
+        e2ee_passphrase: String::new(),
     }
 }
 
@@ -144,11 +188,94 @@ fn generate_device_id() -> String {
     format!("kerno-{}-{}", std::env::consts::OS, now_ms())
 }
 
+pub fn is_supported_sync_asset(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp"
+    )
+}
+
+fn is_syncable_file(path: &Path) -> bool {
+    is_supported_doc(path) || is_supported_sync_asset(path)
+}
+
+fn read_sync_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let meta =
+        fs::symlink_metadata(path).map_err(|e| format!("[IO_ERROR] 读取文件元数据失败: {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err("[UNAUTHORIZED] 同步拒绝跟随符号链接".into());
+    }
+    if meta.len() > MAX_SYNC_FILE_BYTES {
+        return Err(format!(
+            "[INVALID_INPUT] 文件超过同步体积上限 ({} MiB)",
+            MAX_SYNC_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|e| format!("[IO_ERROR] 打开同步文件失败: {e}"))?;
+        let mut buf = Vec::with_capacity(meta.len() as usize);
+        f.read_to_end(&mut buf)
+            .map_err(|e| format!("[IO_ERROR] 读取同步文件失败: {e}"))?;
+        Ok(buf)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::read(path).map_err(|e| format!("[IO_ERROR] 读取同步文件失败: {e}"))
+    }
+}
+
+fn write_sync_bytes_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err("[UNAUTHORIZED] 拒绝写入符号链接目标".into());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("[SAVE_FAILED] 创建同步目录失败: {e}"))?;
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| "[SAVE_FAILED] 无法定位父目录".to_string())?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "sync".into());
+    let tmp = parent.join(format!(".{name}.kerno-sync-{}.tmp", now_ms()));
+
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| format!("[SAVE_FAILED] 创建同步临时文件失败: {e}"))?;
+    if let Err(e) = file.write_all(data).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("[SAVE_FAILED] 写入同步临时文件失败: {e}"));
+    }
+    drop(file);
+
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("[SAVE_FAILED] 原子替换同步文件失败: {e}"));
+    }
+    Ok(())
+}
+
 pub fn save_sync_config(
     enabled: bool,
     server_url: String,
     token: Option<String>,
     device_name: String,
+    e2ee_passphrase: Option<String>,
 ) -> Result<SyncPublicConfig, String> {
     let clean_url = server_url.trim().trim_end_matches('/').to_string();
     if enabled && !clean_url.starts_with("http://") && !clean_url.starts_with("https://") {
@@ -167,6 +294,10 @@ pub fn save_sync_config(
     }
     if !device_name.trim().is_empty() {
         creds.device_name = device_name.trim().to_string();
+    }
+    if let Some(pass) = e2ee_passphrase {
+        // Explicit empty string clears E2EE; non-empty updates passphrase.
+        creds.e2ee_passphrase = pass.trim().to_string();
     }
     let json = serde_json::to_string_pretty(&creds)
         .map_err(|e| format!("[SAVE_FAILED] 序列化同步配置失败: {e}"))?;
@@ -193,10 +324,78 @@ pub fn get_sync_status(workspace_root: Option<&str>) -> SyncPublicConfig {
         device_id: creds.device_id,
         device_name: creds.device_name,
         has_token: !creds.token.is_empty(),
+        has_e2ee: !creds.e2ee_passphrase.is_empty(),
         last_sync_ms: st.last_sync_ms,
         last_error: st.last_error,
         tracked_files: st.files.len(),
     }
+}
+
+pub async fn list_sync_devices() -> Result<Vec<SyncDeviceInfo>, String> {
+    let creds = load_credentials();
+    if creds.token.is_empty() {
+        return Err("[UNAUTHORIZED] 缺少同步访问令牌 (Bearer Token)".into());
+    }
+    let base_url = creds.server_url.trim_end_matches('/');
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("[IO_ERROR] 初始化同步 HTTP 客户端失败: {e}"))?;
+
+    let resp = with_auth_headers(
+        client.get(format!("{base_url}/api/v1/devices")),
+        &creds.token,
+        &creds.device_id,
+    )
+    .send()
+    .await
+    .map_err(|e| format!("[IO_ERROR] 获取同步设备列表失败: {e}"))?;
+
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("[UNAUTHORIZED] 同步令牌无效 (401)".into());
+    }
+    if !resp.status().is_success() {
+        return Err(format!(
+            "[IO_ERROR] 获取同步设备列表失败: HTTP {}",
+            resp.status()
+        ));
+    }
+    let parsed: DeviceListResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("[CORRUPT_DATA] 解析同步设备列表失败: {e}"))?;
+    Ok(parsed.devices)
+}
+
+pub async fn revoke_sync_device(target_device_id: &str) -> Result<(), String> {
+    let clean = target_device_id.trim();
+    if clean.is_empty() {
+        return Err("[INVALID_INPUT] 设备 ID 不能为空".into());
+    }
+    let creds = load_credentials();
+    if creds.token.is_empty() {
+        return Err("[UNAUTHORIZED] 缺少同步访问令牌 (Bearer Token)".into());
+    }
+    let base_url = creds.server_url.trim_end_matches('/');
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("[IO_ERROR] 初始化同步 HTTP 客户端失败: {e}"))?;
+
+    let resp = with_auth_headers(
+        client.post(format!("{base_url}/api/v1/devices/revoke")),
+        &creds.token,
+        &creds.device_id,
+    )
+    .json(&serde_json::json!({ "device_id": clean }))
+    .send()
+    .await
+    .map_err(|e| format!("[IO_ERROR] 撤销同步设备失败: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("[IO_ERROR] 撤销设备失败: HTTP {}", resp.status()));
+    }
+    Ok(())
 }
 
 fn validate_safe_rel_path(raw: &str) -> Result<String, String> {
@@ -220,11 +419,11 @@ fn validate_safe_rel_path(raw: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-fn write_conflict_copy(
+fn write_conflict_bytes(
     workspace_root: &Path,
     rel_path: &str,
     device_name: &str,
-    content: &str,
+    content: &[u8],
 ) -> Result<String, String> {
     let orig = Path::new(rel_path);
     let stem = orig
@@ -245,8 +444,144 @@ fn write_conflict_copy(
         _ => conflict_name,
     };
     let full = workspace_root.join(&conflict_rel);
-    write_text_file(&full.to_string_lossy(), content)?;
+    write_sync_bytes_atomic(&full, content)?;
     Ok(conflict_rel)
+}
+
+enum PushOutcome {
+    Uploaded(UploadFileResponse),
+    Conflict,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn upload_payload(
+    client: &reqwest::Client,
+    base_url: &str,
+    token: &str,
+    device_id: &str,
+    rel: &str,
+    wire_bytes: &[u8],
+    wire_sha: &str,
+    expected_rev: Option<&str>,
+) -> Result<PushOutcome, String> {
+    if wire_bytes.len() <= CHUNK_UPLOAD_THRESHOLD {
+        let resp = with_auth_headers(
+            client.put(format!("{base_url}/api/v1/sync/files")),
+            token,
+            device_id,
+        )
+        .json(&serde_json::json!({
+            "rel_path": rel,
+            "content_base64": base64::engine::general_purpose::STANDARD.encode(wire_bytes),
+            "sha256": wire_sha,
+            "expected_rev": expected_rev,
+            "device_id": device_id,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("[IO_ERROR] 上传文件 {rel} 失败: {e}"))?;
+
+        if resp.status() == reqwest::StatusCode::CONFLICT {
+            return Ok(PushOutcome::Conflict);
+        }
+        if !resp.status().is_success() {
+            return Err(format!(
+                "[IO_ERROR] 上传文件 {rel} 失败: HTTP {}",
+                resp.status()
+            ));
+        }
+        let done: UploadFileResponse = resp
+            .json()
+            .await
+            .map_err(|e| format!("[CORRUPT_DATA] 解析上传响应失败: {e}"))?;
+        return Ok(PushOutcome::Uploaded(done));
+    }
+
+    // Resumable chunked upload for payloads > 256 KiB
+    let chunks: Vec<&[u8]> = wire_bytes.chunks(CHUNK_UPLOAD_THRESHOLD).collect();
+    let init_resp = with_auth_headers(
+        client.post(format!("{base_url}/api/v1/sync/uploads/init")),
+        token,
+        device_id,
+    )
+    .json(&serde_json::json!({
+        "rel_path": rel,
+        "total_chunks": chunks.len(),
+        "expected_sha256": wire_sha,
+        "expected_rev": expected_rev,
+        "device_id": device_id,
+    }))
+    .send()
+    .await
+    .map_err(|e| format!("[IO_ERROR] 初始化分块上传 {rel} 失败: {e}"))?;
+
+    if !init_resp.status().is_success() {
+        return Err(format!(
+            "[IO_ERROR] 初始化分块上传 {rel} 失败: HTTP {}",
+            init_resp.status()
+        ));
+    }
+    let init_data: ChunkUploadInitResponse = init_resp
+        .json()
+        .await
+        .map_err(|e| format!("[CORRUPT_DATA] 解析分块初始化响应失败: {e}"))?;
+    let received: HashSet<usize> = init_data.received_chunks.into_iter().collect();
+
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if received.contains(&idx) {
+            continue;
+        }
+        let part_resp = with_auth_headers(
+            client.put(format!("{base_url}/api/v1/sync/uploads/chunk")),
+            token,
+            device_id,
+        )
+        .json(&serde_json::json!({
+            "upload_id": init_data.upload_id,
+            "index": idx,
+            "chunk_base64": base64::engine::general_purpose::STANDARD.encode(chunk),
+            "chunk_sha256": sha256_hex(chunk),
+            "device_id": device_id,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("[IO_ERROR] 上传分块 {rel}#{idx} 失败: {e}"))?;
+
+        if !part_resp.status().is_success() {
+            return Err(format!(
+                "[IO_ERROR] 上传分块 {rel}#{idx} 失败: HTTP {}",
+                part_resp.status()
+            ));
+        }
+    }
+
+    let commit_resp = with_auth_headers(
+        client.post(format!("{base_url}/api/v1/sync/uploads/commit")),
+        token,
+        device_id,
+    )
+    .json(&serde_json::json!({
+        "upload_id": init_data.upload_id,
+        "device_id": device_id,
+    }))
+    .send()
+    .await
+    .map_err(|e| format!("[IO_ERROR] 提交分块上传 {rel} 失败: {e}"))?;
+
+    if commit_resp.status() == reqwest::StatusCode::CONFLICT {
+        return Ok(PushOutcome::Conflict);
+    }
+    if !commit_resp.status().is_success() {
+        return Err(format!(
+            "[IO_ERROR] 提交分块上传 {rel} 失败: HTTP {}",
+            commit_resp.status()
+        ));
+    }
+    let done: UploadFileResponse = commit_resp
+        .json()
+        .await
+        .map_err(|e| format!("[CORRUPT_DATA] 解析分块提交响应失败: {e}"))?;
+    Ok(PushOutcome::Uploaded(done))
 }
 
 pub async fn sync_configured_workspace(workspace_root: &str) -> Result<SyncReport, String> {
@@ -266,11 +601,13 @@ pub async fn sync_configured_workspace(workspace_root: &str) -> Result<SyncRepor
         &creds.token,
         &creds.device_id,
         &creds.device_name,
+        &creds.e2ee_passphrase,
     )
     .await
 }
 
-/// Executes a full 3-way bi-directional sync cycle against a Kerno Sync Server.
+/// Executes a full 3-way bi-directional sync cycle against a Kerno Sync Server,
+/// supporting E2EE (AES-256-GCM), binary assets, resumable chunked uploads, and anti-replay headers.
 pub async fn run_sync_cycle(
     workspace_root: &Path,
     state_file: &Path,
@@ -278,10 +615,11 @@ pub async fn run_sync_cycle(
     token: &str,
     device_id: &str,
     device_name: &str,
+    e2ee_passphrase: &str,
 ) -> Result<SyncReport, String> {
     let base_url = server_url.trim_end_matches('/');
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("[IO_ERROR] 初始化同步 HTTP 客户端失败: {e}"))?;
 
@@ -291,15 +629,17 @@ pub async fn run_sync_cycle(
         .unwrap_or_default();
 
     // 1. Register / heartbeat device
-    let _ = client
-        .post(format!("{base_url}/api/v1/devices/register"))
-        .bearer_auth(token)
-        .json(&serde_json::json!({
-            "device_id": device_id,
-            "device_name": device_name,
-        }))
-        .send()
-        .await;
+    let _ = with_auth_headers(
+        client.post(format!("{base_url}/api/v1/devices/register")),
+        token,
+        device_id,
+    )
+    .json(&serde_json::json!({
+        "device_id": device_id,
+        "device_name": device_name,
+    }))
+    .send()
+    .await;
 
     let mut report = SyncReport {
         pushed: 0,
@@ -312,22 +652,23 @@ pub async fn run_sync_cycle(
     };
 
     // 2. Pull incremental remote changes since state.cursor
-    let feed_resp = client
-        .get(format!(
+    let feed_resp = with_auth_headers(
+        client.get(format!(
             "{base_url}/api/v1/sync/changes?since={}",
             state.cursor
-        ))
-        .bearer_auth(token)
-        .header("X-Kerno-Device-Id", device_id)
-        .send()
-        .await
-        .map_err(|e| format!("[IO_ERROR] 连接 Kerno Sync 服务器失败: {e}"))?;
+        )),
+        token,
+        device_id,
+    )
+    .send()
+    .await
+    .map_err(|e| format!("[IO_ERROR] 连接 Kerno Sync 服务器失败: {e}"))?;
 
     if feed_resp.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err("[UNAUTHORIZED] 同步令牌无效 (401)".into());
     }
     if feed_resp.status() == reqwest::StatusCode::FORBIDDEN {
-        return Err("[UNAUTHORIZED] 当前设备已被撤销同步权限 (403)".into());
+        return Err("[UNAUTHORIZED] 当前设备已被撤销同步权限或触发重放保护 (403)".into());
     }
     if !feed_resp.status().is_success() {
         return Err(format!(
@@ -347,12 +688,12 @@ pub async fn run_sync_cycle(
         };
         let local_path = workspace_root.join(&rel);
         let prev_meta = state.files.get(&rel).cloned();
-        let local_content = if local_path.is_file() {
-            read_text_file(&local_path.to_string_lossy()).ok()
+        let local_bytes = if local_path.is_file() {
+            read_sync_bytes(&local_path).ok()
         } else {
             None
         };
-        let local_sha = local_content.as_ref().map(|c| sha256_hex(c.as_bytes()));
+        let local_sha = local_bytes.as_ref().map(|b| sha256_hex(b));
         let local_dirty = match (&local_sha, &prev_meta) {
             (Some(l), Some(m)) => l != &m.base_sha256,
             (Some(_), None) => true,
@@ -366,7 +707,6 @@ pub async fn run_sync_cycle(
                     report.deleted_local += 1;
                     state.files.remove(&rel);
                 } else {
-                    // Remote deleted while local modified -> preserve local file & flag conflict
                     report
                         .conflicts
                         .push(format!("{rel} (远端已删，已保留本地修改)"));
@@ -378,12 +718,17 @@ pub async fn run_sync_cycle(
             continue;
         }
 
-        if local_sha.as_deref() == Some(ch.sha256.as_str()) {
+        // Fast-path skip if we already synced this exact remote wire checksum (works with E2EE!)
+        if let Some(meta) = &prev_meta
+            && (meta.remote_sha256.as_deref() == Some(ch.sha256.as_str())
+                || local_sha.as_deref() == Some(ch.sha256.as_str()))
+        {
             state.files.insert(
                 rel.clone(),
                 SyncedFileMeta {
                     rel_path: rel,
-                    base_sha256: ch.sha256,
+                    base_sha256: meta.base_sha256.clone(),
+                    remote_sha256: Some(ch.sha256),
                     remote_rev: ch.rev,
                     last_synced_ms: now_ms(),
                 },
@@ -397,10 +742,7 @@ pub async fn run_sync_cycle(
             &[("path", rel.as_str())],
         )
         .map_err(|e| format!("[INVALID_INPUT] 构造下载 URL 失败: {e}"))?;
-        let dl_resp = client
-            .get(dl_url)
-            .bearer_auth(token)
-            .header("X-Kerno-Device-Id", device_id)
+        let dl_resp = with_auth_headers(client.get(dl_url), token, device_id)
             .send()
             .await
             .map_err(|e| format!("[IO_ERROR] 下载远端文件失败: {e}"))?;
@@ -414,28 +756,43 @@ pub async fn run_sync_cycle(
         if dl.deleted {
             continue;
         }
-        let raw_bytes = base64::engine::general_purpose::STANDARD
+        let wire_bytes = base64::engine::general_purpose::STANDARD
             .decode(&dl.content_base64)
             .map_err(|e| format!("[CORRUPT_DATA] 解码远端文件失败: {e}"))?;
-        if sha256_hex(&raw_bytes) != dl.sha256 {
+        if sha256_hex(&wire_bytes) != dl.sha256 {
             return Err(format!("[CORRUPT_DATA] 文件 {rel} 远端校验和不匹配"));
         }
-        let remote_text = String::from_utf8(raw_bytes)
-            .map_err(|e| format!("[CORRUPT_DATA] 远端文件不是有效 UTF-8: {e}"))?;
+        let plain_bytes = decrypt_payload(&wire_bytes, e2ee_passphrase)?;
+        let plain_sha = sha256_hex(&plain_bytes);
+
+        if local_sha.as_deref() == Some(plain_sha.as_str()) {
+            state.files.insert(
+                rel.clone(),
+                SyncedFileMeta {
+                    rel_path: rel,
+                    base_sha256: plain_sha,
+                    remote_sha256: Some(dl.sha256),
+                    remote_rev: dl.rev,
+                    last_synced_ms: now_ms(),
+                },
+            );
+            continue;
+        }
 
         if local_dirty {
             // 3-way conflict: NEVER overwrite local edits; save remote version as conflict copy
             let conflict_rel =
-                write_conflict_copy(workspace_root, &rel, device_name, &remote_text)?;
+                write_conflict_bytes(workspace_root, &rel, device_name, &plain_bytes)?;
             report.conflicts.push(conflict_rel);
         } else {
-            write_text_file(&local_path.to_string_lossy(), &remote_text)?;
+            write_sync_bytes_atomic(&local_path, &plain_bytes)?;
             report.pulled += 1;
             state.files.insert(
                 rel.clone(),
                 SyncedFileMeta {
                     rel_path: rel,
-                    base_sha256: dl.sha256,
+                    base_sha256: plain_sha,
+                    remote_sha256: Some(dl.sha256),
                     remote_rev: dl.rev,
                     last_synced_ms: now_ms(),
                 },
@@ -444,7 +801,7 @@ pub async fn run_sync_cycle(
     }
     state.cursor = feed.cursor.max(state.cursor);
 
-    // 3. Scan local workspace (no-follow symlinks) and push new/modified docs
+    // 3. Scan local workspace (no-follow symlinks) for Markdown docs & image assets
     let mut local_seen: HashSet<String> = HashSet::new();
     let walker = WalkDir::new(workspace_root)
         .max_depth(8)
@@ -467,7 +824,7 @@ pub async fn run_sync_cycle(
 
     for entry in walker.flatten() {
         let p = entry.path();
-        if !entry.file_type().is_file() || !is_supported_doc(p) {
+        if !entry.file_type().is_file() || !is_syncable_file(p) {
             continue;
         }
         let Ok(rel_raw) = p.strip_prefix(workspace_root) else {
@@ -479,66 +836,61 @@ pub async fn run_sync_cycle(
         };
         local_seen.insert(rel.clone());
 
-        let Ok(content) = read_text_file(&p.to_string_lossy()) else {
+        let Ok(plain_bytes) = read_sync_bytes(p) else {
             continue;
         };
-        let sha = sha256_hex(content.as_bytes());
+        let plain_sha = sha256_hex(&plain_bytes);
         let prev = state.files.get(&rel).cloned();
-        if prev.as_ref().is_some_and(|m| m.base_sha256 == sha) {
+        if prev.as_ref().is_some_and(|m| m.base_sha256 == plain_sha) {
             continue;
         }
 
-        let up_resp = client
-            .put(format!("{base_url}/api/v1/sync/files"))
-            .bearer_auth(token)
-            .json(&serde_json::json!({
-                "rel_path": rel,
-                "content_base64": base64::engine::general_purpose::STANDARD.encode(content.as_bytes()),
-                "sha256": sha,
-                "expected_rev": prev.as_ref().map(|m| m.remote_rev.clone()),
-                "device_id": device_id,
-            }))
-            .send()
-            .await
-            .map_err(|e| format!("[IO_ERROR] 上传文件 {rel} 失败: {e}"))?;
+        let wire_bytes = encrypt_payload(&plain_bytes, e2ee_passphrase)?;
+        let wire_sha = sha256_hex(&wire_bytes);
 
-        if up_resp.status() == reqwest::StatusCode::CONFLICT {
-            // Remote changed concurrently during push -> fetch remote into conflict copy
-            if let Ok(dl_url) = url::Url::parse_with_params(
-                &format!("{base_url}/api/v1/sync/files"),
-                &[("path", rel.as_str())],
-            ) && let Ok(dl_resp) = client
-                .get(dl_url)
-                .bearer_auth(token)
-                .header("X-Kerno-Device-Id", device_id)
-                .send()
-                .await
-                && let Ok(dl) = dl_resp.json::<DownloadFileResponse>().await
-                && let Ok(bytes) =
-                    base64::engine::general_purpose::STANDARD.decode(&dl.content_base64)
-                && let Ok(remote_text) = String::from_utf8(bytes)
-            {
-                let conflict_rel =
-                    write_conflict_copy(workspace_root, &rel, device_name, &remote_text)?;
-                report.conflicts.push(conflict_rel);
-            }
-            continue;
-        }
-
-        if up_resp.status().is_success()
-            && let Ok(done) = up_resp.json::<UploadFileResponse>().await
+        match upload_payload(
+            &client,
+            base_url,
+            token,
+            device_id,
+            &rel,
+            &wire_bytes,
+            &wire_sha,
+            prev.as_ref().map(|m| m.remote_rev.as_str()),
+        )
+        .await?
         {
-            report.pushed += 1;
-            state.cursor = state.cursor.max(done.seq);
-            state.files.insert(
-                rel.clone(),
-                SyncedFileMeta {
-                    rel_path: rel,
-                    base_sha256: done.sha256,
-                    remote_rev: done.rev,
-                    last_synced_ms: now_ms(),
-                },
-            );
+            PushOutcome::Conflict => {
+                if let Ok(dl_url) = url::Url::parse_with_params(
+                    &format!("{base_url}/api/v1/sync/files"),
+                    &[("path", rel.as_str())],
+                ) && let Ok(dl_resp) = with_auth_headers(client.get(dl_url), token, device_id)
+                    .send()
+                    .await
+                    && let Ok(dl) = dl_resp.json::<DownloadFileResponse>().await
+                    && let Ok(raw) =
+                        base64::engine::general_purpose::STANDARD.decode(&dl.content_base64)
+                    && let Ok(remote_plain) = decrypt_payload(&raw, e2ee_passphrase)
+                {
+                    let conflict_rel =
+                        write_conflict_bytes(workspace_root, &rel, device_name, &remote_plain)?;
+                    report.conflicts.push(conflict_rel);
+                }
+            }
+            PushOutcome::Uploaded(done) => {
+                report.pushed += 1;
+                state.cursor = state.cursor.max(done.seq);
+                state.files.insert(
+                    rel.clone(),
+                    SyncedFileMeta {
+                        rel_path: rel,
+                        base_sha256: plain_sha,
+                        remote_sha256: Some(done.sha256),
+                        remote_rev: done.rev,
+                        last_synced_ms: now_ms(),
+                    },
+                );
+            }
         }
     }
 
@@ -551,16 +903,18 @@ pub async fn run_sync_cycle(
         .collect();
 
     for (rel, expected_rev) in deleted_locally {
-        let del_resp = client
-            .delete(format!("{base_url}/api/v1/sync/files"))
-            .bearer_auth(token)
-            .json(&serde_json::json!({
-                "rel_path": rel,
-                "expected_rev": Some(expected_rev),
-                "device_id": device_id,
-            }))
-            .send()
-            .await;
+        let del_resp = with_auth_headers(
+            client.delete(format!("{base_url}/api/v1/sync/files")),
+            token,
+            device_id,
+        )
+        .json(&serde_json::json!({
+            "rel_path": rel,
+            "expected_rev": Some(expected_rev),
+            "device_id": device_id,
+        }))
+        .send()
+        .await;
         if let Ok(resp) = del_resp
             && resp.status().is_success()
         {
@@ -587,9 +941,34 @@ mod tests {
     #[test]
     fn validates_sync_relative_paths_and_rejects_traversal() {
         assert_eq!(validate_safe_rel_path("notes/a.md").unwrap(), "notes/a.md");
+        assert_eq!(
+            validate_safe_rel_path("assets/cover.png").unwrap(),
+            "assets/cover.png"
+        );
         assert!(validate_safe_rel_path("../escape.md").is_err());
         assert!(validate_safe_rel_path("/abs/path.md").is_err());
         assert!(validate_safe_rel_path("sub\\..\\bad.md").is_err());
         assert!(validate_safe_rel_path(".git/HEAD").is_err());
+    }
+
+    #[test]
+    fn recognizes_syncable_docs_and_binary_assets() {
+        assert!(is_syncable_file(Path::new("notes/hello.md")));
+        assert!(is_syncable_file(Path::new("assets/shot.png")));
+        assert!(is_syncable_file(Path::new("assets/photo.JPG")));
+        assert!(is_syncable_file(Path::new("assets/banner.webp")));
+        assert!(!is_syncable_file(Path::new("bin/app.exe")));
+        assert!(!is_syncable_file(Path::new("secret.key")));
+    }
+
+    #[test]
+    fn atomic_binary_write_and_read_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("kerno_sync_bin_{}", now_ms()));
+        let target = dir.join("assets").join("demo.png");
+        let payload = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4];
+        write_sync_bytes_atomic(&target, &payload).unwrap();
+        let read_back = read_sync_bytes(&target).unwrap();
+        assert_eq!(read_back, payload);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

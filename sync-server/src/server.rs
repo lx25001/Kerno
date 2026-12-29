@@ -1,6 +1,7 @@
 use crate::auth::AuthManager;
 use crate::protocol::{
-    DeleteFileRequest, ErrorResponse, HealthResponse, RegisterDeviceRequest, RevokeDeviceRequest,
+    ChunkUploadCommitRequest, ChunkUploadInitRequest, ChunkUploadPartRequest, DeleteFileRequest,
+    DeviceListResponse, ErrorResponse, HealthResponse, RegisterDeviceRequest, RevokeDeviceRequest,
     UploadFileRequest,
 };
 use crate::storage::{StorageError, VaultStorage};
@@ -143,7 +144,29 @@ async fn handle_connection(
         .await;
     }
 
+    if let Err(msg) = state.auth.check_replay(
+        headers.get("x-kerno-timestamp").map(String::as_str),
+        headers.get("x-kerno-nonce").map(String::as_str),
+    ) {
+        return write_json(
+            &mut stream,
+            403,
+            "Forbidden",
+            &ErrorResponse {
+                error: msg,
+                code: "REPLAY_REJECTED".into(),
+            },
+        )
+        .await;
+    }
+
     match (method, path) {
+        ("GET", "/api/v1/devices") => match state.auth.list_devices() {
+            Ok(devices) => {
+                write_json(&mut stream, 200, "OK", &DeviceListResponse { devices }).await
+            }
+            Err(e) => write_bad_request(&mut stream, &e).await,
+        },
         ("POST", "/api/v1/devices/register") => {
             let Ok(req) = serde_json::from_slice::<RegisterDeviceRequest>(&body) else {
                 return write_bad_request(&mut stream, "无效的设备注册 JSON").await;
@@ -226,6 +249,64 @@ async fn handle_connection(
                 req.expected_rev.as_deref(),
                 &req.device_id,
             ) {
+                Ok(resp) => write_json(&mut stream, 200, "OK", &resp).await,
+                Err(err) => write_storage_error(&mut stream, err).await,
+            }
+        }
+        ("POST", "/api/v1/sync/uploads/init") => {
+            let Ok(req) = serde_json::from_slice::<ChunkUploadInitRequest>(&body) else {
+                return write_bad_request(&mut stream, "无效的分块初始化 JSON").await;
+            };
+            if let Err(e) = state.auth.verify_device_allowed(&req.device_id) {
+                return write_forbidden(&mut stream, &e).await;
+            }
+            match state.storage.init_chunk_upload(
+                &req.rel_path,
+                req.total_chunks,
+                &req.expected_sha256,
+                req.expected_rev,
+                &req.device_id,
+            ) {
+                Ok(resp) => write_json(&mut stream, 200, "OK", &resp).await,
+                Err(err) => write_storage_error(&mut stream, err).await,
+            }
+        }
+        ("PUT", "/api/v1/sync/uploads/chunk") => {
+            let Ok(req) = serde_json::from_slice::<ChunkUploadPartRequest>(&body) else {
+                return write_bad_request(&mut stream, "无效的分块上传 JSON").await;
+            };
+            if let Err(e) = state.auth.verify_device_allowed(&req.device_id) {
+                return write_forbidden(&mut stream, &e).await;
+            }
+            match state.storage.put_chunk(
+                &req.upload_id,
+                req.index,
+                &req.chunk_base64,
+                &req.chunk_sha256,
+            ) {
+                Ok(()) => {
+                    write_json(
+                        &mut stream,
+                        200,
+                        "OK",
+                        &serde_json::json!({ "ok": true, "index": req.index }),
+                    )
+                    .await
+                }
+                Err(err) => write_storage_error(&mut stream, err).await,
+            }
+        }
+        ("POST", "/api/v1/sync/uploads/commit") => {
+            let Ok(req) = serde_json::from_slice::<ChunkUploadCommitRequest>(&body) else {
+                return write_bad_request(&mut stream, "无效的分块提交 JSON").await;
+            };
+            if let Err(e) = state.auth.verify_device_allowed(&req.device_id) {
+                return write_forbidden(&mut stream, &e).await;
+            }
+            match state
+                .storage
+                .commit_chunk_upload(&req.upload_id, &req.device_id)
+            {
                 Ok(resp) => write_json(&mut stream, 200, "OK", &resp).await,
                 Err(err) => write_storage_error(&mut stream, err).await,
             }

@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 import UIKit
 
-/// Local-first sync coordinator supporting both LocalOnly and Kerno Sync Server v1.
+/// Local-first sync coordinator supporting LocalOnly and Kerno Sync Server v1
+/// with end-to-end encryption (AES-256-GCM), binary assets, chunked uploads, and device management.
 @MainActor
 final class SyncEngine: ObservableObject {
     @Published private(set) var status: SyncStatus = .localOnly
@@ -13,6 +14,8 @@ final class SyncEngine: ObservableObject {
     @Published private(set) var syncEnabled: Bool = false
     @Published private(set) var serverURL: String = "http://127.0.0.1:8787"
     @Published private(set) var hasStoredToken: Bool = false
+    @Published private(set) var hasE2EEPassphrase: Bool = false
+    @Published private(set) var devices: [SyncDeviceInfo] = []
 
     private var provider: any SyncProvider
     private var outbox: [SyncOutboxOp] = []
@@ -20,7 +23,7 @@ final class SyncEngine: ObservableObject {
     private var cursor: String?
     private let outboxURL: URL
     private let stateURL: URL
-    private let deviceID: String
+    let deviceID: String
 
     init(provider: any SyncProvider = LocalOnlySyncProvider()) {
         self.provider = provider
@@ -53,24 +56,42 @@ final class SyncEngine: ObservableObject {
         Array(outbox.suffix(20).reversed())
     }
 
-    func configureCloudSync(enabled: Bool, url: String, newToken: String?) {
-        let cleanURL = url.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    func configureCloudSync(
+        enabled: Bool,
+        url: String,
+        newToken: String?,
+        newPassphrase: String? = nil,
+        clearPassphrase: Bool = false
+    ) {
+        let cleanURL = url
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         UserDefaults.standard.set(enabled, forKey: "kerno.sync.enabled")
         UserDefaults.standard.set(cleanURL, forKey: "kerno.sync.serverURL")
         if let t = newToken?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
             _ = KeychainStore.saveToken(t)
         }
+        if clearPassphrase {
+            KeychainStore.deleteE2EEPassphrase()
+        } else if let p = newPassphrase?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+            _ = KeychainStore.saveE2EEPassphrase(p)
+        }
         restoreSavedProvider()
-        Task { await refreshAccountState() }
+        Task {
+            await refreshAccountState()
+            await refreshDevices()
+        }
     }
 
     private func restoreSavedProvider() {
         let enabled = UserDefaults.standard.bool(forKey: "kerno.sync.enabled")
         let savedURL = UserDefaults.standard.string(forKey: "kerno.sync.serverURL") ?? "http://127.0.0.1:8787"
         let token = KeychainStore.loadToken()
+        let pass = KeychainStore.loadE2EEPassphrase()
         self.syncEnabled = enabled
         self.serverURL = savedURL
         self.hasStoredToken = token != nil
+        self.hasE2EEPassphrase = pass != nil
 
         if enabled, let token, !savedURL.isEmpty {
             self.provider = KernoCloudSyncProvider(
@@ -97,12 +118,32 @@ final class SyncEngine: ObservableObject {
         }
     }
 
+    func refreshDevices() async {
+        guard let cloud = provider as? KernoCloudSyncProvider else {
+            devices = []
+            return
+        }
+        if let list = try? await cloud.listDevices() {
+            devices = list
+        }
+    }
+
+    func revokeDevice(_ targetID: String) async {
+        guard let cloud = provider as? KernoCloudSyncProvider else { return }
+        do {
+            try await cloud.revokeDevice(targetDeviceID: targetID)
+            await refreshDevices()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
     func recordLocalChange(kind: SyncOpKind, relativePath: String, content: String? = nil) {
         let hash = content.map { Self.sha256Hex($0) }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
 
-        if kind == .upsertFile {
-            outbox.removeAll { $0.kind == .upsertFile && $0.relativePath == relativePath }
+        if kind == .upsertFile || kind == .upsertAsset {
+            outbox.removeAll { $0.kind == kind && $0.relativePath == relativePath }
         }
         outbox.append(
             SyncOutboxOp(
@@ -128,6 +169,23 @@ final class SyncEngine: ObservableObject {
         persistOutbox()
     }
 
+    private func isBinaryAssetPath(_ relPath: String) -> Bool {
+        let ext = (relPath as NSString).pathExtension.lowercased()
+        return ["png", "jpg", "jpeg", "gif", "webp"].contains(ext)
+    }
+
+    private func safeVaultURL(root: URL, relativePath: String) -> URL? {
+        let parts = relativePath.split(separator: "/").map(String.init)
+        guard !parts.isEmpty,
+              !relativePath.hasPrefix("/"),
+              !parts.contains("."),
+              !parts.contains(".."),
+              !parts.contains(".git") else {
+            return nil
+        }
+        return parts.reduce(root) { $0.appendingPathComponent($1) }
+    }
+
     /// Executes full bi-directional sync (pull remote changes + drain local outbox + preserve conflicts).
     func syncNow(workspace: WorkspaceStore? = nil) async {
         await refreshAccountState()
@@ -137,12 +195,36 @@ final class SyncEngine: ObservableObject {
         }
         status = .syncing
         lastError = nil
+        let passphrase = KeychainStore.loadE2EEPassphrase()
 
         do {
             // 1. Pull remote incremental changes
             let batch = try await provider.fetchRemoteChanges(cursor: cursor)
             if let ws = workspace {
                 for change in batch.changes {
+                    if isBinaryAssetPath(change.relativePath) {
+                        guard let destURL = safeVaultURL(root: ws.rootURL, relativePath: change.relativePath) else {
+                            continue
+                        }
+                        if change.deleted {
+                            try? FileManager.default.removeItem(at: destURL)
+                            syncedRevs.removeValue(forKey: change.relativePath)
+                            continue
+                        }
+                        if syncedRevs[change.relativePath] == change.remoteRev {
+                            continue
+                        }
+                        let wireBlob = try await provider.downloadBlob(relativePath: change.relativePath, rev: change.remoteRev)
+                        let plainBlob = try SyncCrypto.decrypt(wireBlob, passphrase: passphrase)
+                        try FileManager.default.createDirectory(
+                            at: destURL.deletingLastPathComponent(),
+                            withIntermediateDirectories: true
+                        )
+                        try plainBlob.write(to: destURL, options: [.atomic])
+                        syncedRevs[change.relativePath] = change.remoteRev
+                        continue
+                    }
+
                     let localDoc = ws.documents.first { $0.relativePath == change.relativePath }
                     if change.deleted {
                         if let localDoc {
@@ -159,13 +241,13 @@ final class SyncEngine: ObservableObject {
                         continue
                     }
 
-                    let blob = try await provider.downloadBlob(relativePath: change.relativePath, rev: change.remoteRev)
-                    guard let remoteText = String(data: blob, encoding: .utf8) else { continue }
+                    let wireBlob = try await provider.downloadBlob(relativePath: change.relativePath, rev: change.remoteRev)
+                    let plainBlob = try SyncCrypto.decrypt(wireBlob, passphrase: passphrase)
+                    guard let remoteText = String(data: plainBlob, encoding: .utf8) else { continue }
 
                     if let localDoc {
                         let hasLocalDirty = outbox.contains { $0.relativePath == change.relativePath }
                         if hasLocalDirty && localDoc.content != remoteText {
-                            // Never overwrite dirty local note; save conflict copy
                             ws.saveConflictCopy(for: localDoc, remoteContent: remoteText)
                             status = .conflict
                         } else if localDoc.content != remoteText {
@@ -195,9 +277,10 @@ final class SyncEngine: ObservableObject {
                     case .upsertFile, .renameFile:
                         if let ws = workspace,
                            let doc = ws.documents.first(where: { $0.relativePath == op.relativePath }) {
+                            let wire = try SyncCrypto.encrypt(Data(doc.content.utf8), passphrase: passphrase)
                             let newRev = try await provider.uploadBlob(
                                 relativePath: op.relativePath,
-                                data: Data(doc.content.utf8),
+                                data: wire,
                                 expectedBaseRev: syncedRevs[op.relativePath]
                             )
                             syncedRevs[op.relativePath] = newRev
@@ -209,13 +292,24 @@ final class SyncEngine: ObservableObject {
                         )
                         syncedRevs.removeValue(forKey: op.relativePath)
                     case .upsertAsset:
-                        break
+                        if let ws = workspace,
+                           let assetURL = safeVaultURL(root: ws.rootURL, relativePath: op.relativePath),
+                           let raw = try? Data(contentsOf: assetURL) {
+                            let wire = try SyncCrypto.encrypt(raw, passphrase: passphrase)
+                            let newRev = try await provider.uploadBlob(
+                                relativePath: op.relativePath,
+                                data: wire,
+                                expectedBaseRev: syncedRevs[op.relativePath]
+                            )
+                            syncedRevs[op.relativePath] = newRev
+                        }
                     }
                 } catch KernoSyncClientError.conflict {
                     if let ws = workspace,
                        let doc = ws.documents.first(where: { $0.relativePath == op.relativePath }),
-                       let blob = try? await provider.downloadBlob(relativePath: op.relativePath, rev: ""),
-                       let remoteText = String(data: blob, encoding: .utf8) {
+                       let wireBlob = try? await provider.downloadBlob(relativePath: op.relativePath, rev: ""),
+                       let plainBlob = try? SyncCrypto.decrypt(wireBlob, passphrase: passphrase),
+                       let remoteText = String(data: plainBlob, encoding: .utf8) {
                         ws.saveConflictCopy(for: doc, remoteContent: remoteText)
                     }
                     status = .conflict
@@ -234,6 +328,7 @@ final class SyncEngine: ObservableObject {
             if status != .conflict {
                 status = outbox.isEmpty ? .synced : .pendingPush
             }
+            await refreshDevices()
         } catch {
             lastError = error.localizedDescription
             status = .offline

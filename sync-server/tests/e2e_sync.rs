@@ -1,8 +1,10 @@
 use base64::Engine;
 use kerno_sync_server::auth::AuthManager;
 use kerno_sync_server::protocol::{
-    ChangeFeedResponse, ConflictErrorResponse, DeleteFileRequest, DownloadFileResponse,
-    RegisterDeviceRequest, RevokeDeviceRequest, UploadFileRequest, UploadFileResponse,
+    ChangeFeedResponse, ChunkUploadCommitRequest, ChunkUploadInitRequest, ChunkUploadInitResponse,
+    ChunkUploadPartRequest, ConflictErrorResponse, DeleteFileRequest, DeviceListResponse,
+    DownloadFileResponse, RegisterDeviceRequest, RevokeDeviceRequest, UploadFileRequest,
+    UploadFileResponse,
 };
 use kerno_sync_server::server::{SyncServerState, serve};
 use kerno_sync_server::storage::{VaultStorage, sha256_hex};
@@ -439,6 +441,188 @@ async fn benchmark_100_files_http_sync_push_and_feed() {
         "[SYNC-BENCH-100] push_100_files={push_ms:.2}ms ({:.2}ms/file) | incremental_feed_100={feed_ms:.2}ms",
         push_ms / 100.0
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn supports_resumable_chunked_upload_device_listing_and_replay_protection() {
+    let (addr, dir) = spawn_test_server("chunked-replay").await;
+
+    // 1. Register device & verify GET /api/v1/devices lists it
+    let reg = serde_json::to_vec(&RegisterDeviceRequest {
+        device_id: "mac-pro".into(),
+        device_name: "MacBook Pro".into(),
+    })
+    .unwrap();
+    let (code, _) = http_req(
+        &addr,
+        "POST",
+        "/api/v1/devices/register",
+        Some(TEST_TOKEN),
+        None,
+        Some(&reg),
+    )
+    .await;
+    assert_eq!(code, 200);
+
+    let (code, list_body) = http_req(
+        &addr,
+        "GET",
+        "/api/v1/devices",
+        Some(TEST_TOKEN),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(code, 200);
+    let devices: DeviceListResponse = serde_json::from_slice(&list_body).unwrap();
+    assert_eq!(devices.devices.len(), 1);
+    assert_eq!(devices.devices[0].device_id, "mac-pro");
+
+    // 2. Chunked upload (3 chunks of binary PNG-like payload) with simulated disconnect & resume
+    let payload: Vec<u8> = (0..(600 * 1024)).map(|i| (i % 251) as u8).collect();
+    let full_sha = sha256_hex(&payload);
+    let chunks: Vec<&[u8]> = payload.chunks(256 * 1024).collect();
+    assert_eq!(chunks.len(), 3);
+
+    let init_req = serde_json::to_vec(&ChunkUploadInitRequest {
+        rel_path: "assets/photo.png".into(),
+        total_chunks: chunks.len(),
+        expected_sha256: full_sha.clone(),
+        expected_rev: None,
+        device_id: "mac-pro".into(),
+    })
+    .unwrap();
+    let (code, init_body) = http_req(
+        &addr,
+        "POST",
+        "/api/v1/sync/uploads/init",
+        Some(TEST_TOKEN),
+        None,
+        Some(&init_req),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let init_resp: ChunkUploadInitResponse = serde_json::from_slice(&init_body).unwrap();
+    assert!(init_resp.received_chunks.is_empty());
+
+    // Upload chunk 0, then simulate disconnect and re-init to verify resume reports chunk 0 already received!
+    let p0 = serde_json::to_vec(&ChunkUploadPartRequest {
+        upload_id: init_resp.upload_id.clone(),
+        index: 0,
+        chunk_base64: base64::engine::general_purpose::STANDARD.encode(chunks[0]),
+        chunk_sha256: sha256_hex(chunks[0]),
+        device_id: "mac-pro".into(),
+    })
+    .unwrap();
+    let (code, _) = http_req(
+        &addr,
+        "PUT",
+        "/api/v1/sync/uploads/chunk",
+        Some(TEST_TOKEN),
+        None,
+        Some(&p0),
+    )
+    .await;
+    assert_eq!(code, 200);
+
+    let (code, resume_body) = http_req(
+        &addr,
+        "POST",
+        "/api/v1/sync/uploads/init",
+        Some(TEST_TOKEN),
+        None,
+        Some(&init_req),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let resume_resp: ChunkUploadInitResponse = serde_json::from_slice(&resume_body).unwrap();
+    assert_eq!(resume_resp.received_chunks, vec![0]);
+
+    // Upload remaining chunks 1 & 2, then commit
+    for (idx, chunk) in chunks.iter().enumerate().skip(1) {
+        let part = serde_json::to_vec(&ChunkUploadPartRequest {
+            upload_id: resume_resp.upload_id.clone(),
+            index: idx,
+            chunk_base64: base64::engine::general_purpose::STANDARD.encode(chunk),
+            chunk_sha256: sha256_hex(chunk),
+            device_id: "mac-pro".into(),
+        })
+        .unwrap();
+        let (code, _) = http_req(
+            &addr,
+            "PUT",
+            "/api/v1/sync/uploads/chunk",
+            Some(TEST_TOKEN),
+            None,
+            Some(&part),
+        )
+        .await;
+        assert_eq!(code, 200);
+    }
+
+    let commit_req = serde_json::to_vec(&ChunkUploadCommitRequest {
+        upload_id: resume_resp.upload_id,
+        device_id: "mac-pro".into(),
+    })
+    .unwrap();
+    let (code, commit_body) = http_req(
+        &addr,
+        "POST",
+        "/api/v1/sync/uploads/commit",
+        Some(TEST_TOKEN),
+        None,
+        Some(&commit_req),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let committed: UploadFileResponse = serde_json::from_slice(&commit_body).unwrap();
+    assert_eq!(committed.sha256, full_sha);
+
+    // Download & verify binary integrity
+    let (code, dl_body) = http_req(
+        &addr,
+        "GET",
+        "/api/v1/sync/files?path=assets/photo.png",
+        Some(TEST_TOKEN),
+        Some("mac-pro"),
+        None,
+    )
+    .await;
+    assert_eq!(code, 200);
+    let dl: DownloadFileResponse = serde_json::from_slice(&dl_body).unwrap();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&dl.content_base64)
+        .unwrap();
+    assert_eq!(decoded, payload);
+
+    // 3. Replay protection test: same X-Kerno-Nonce sent twice -> second must fail with 403
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let raw_req = format!(
+        "GET /api/v1/devices HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {TEST_TOKEN}\r\nX-Kerno-Timestamp: {now_ms}\r\nX-Kerno-Nonce: nonce-unique-12345\r\nConnection: close\r\n\r\n"
+    );
+    let send_raw = |r: String, a: String| async move {
+        let mut s = TcpStream::connect(&a).await.unwrap();
+        s.write_all(r.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        s.read_to_end(&mut buf).await.unwrap();
+        let line = String::from_utf8_lossy(&buf)
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+    };
+    assert_eq!(send_raw(raw_req.clone(), addr.clone()).await, 200);
+    assert_eq!(send_raw(raw_req, addr.clone()).await, 403);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

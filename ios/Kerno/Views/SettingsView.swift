@@ -12,6 +12,8 @@ struct SettingsView: View {
     @State private var syncEnabledDraft = false
     @State private var serverURLDraft = "http://127.0.0.1:8787"
     @State private var tokenDraft = ""
+    @State private var e2eeDraft = ""
+    @State private var clearE2eeDraft = false
 
     var body: some View {
         NavigationStack {
@@ -48,15 +50,32 @@ struct SettingsView: View {
                         text: $tokenDraft
                     )
 
+                    SecureField(
+                        syncEngine.hasE2EEPassphrase && !clearE2eeDraft
+                            ? "端到端加密口令已启用（留空不改）"
+                            : "端到端加密口令 (可选，AES-256-GCM)",
+                        text: $e2eeDraft
+                    )
+                    .disabled(clearE2eeDraft)
+
+                    if syncEngine.hasE2EEPassphrase {
+                        Toggle("保存时清除端到端加密口令", isOn: $clearE2eeDraft)
+                            .font(.caption)
+                    }
+
                     HStack {
                         Button("保存同步配置") {
                             syncEngine.configureCloudSync(
                                 enabled: syncEnabledDraft,
                                 url: serverURLDraft,
-                                newToken: tokenDraft.isEmpty ? nil : tokenDraft
+                                newToken: tokenDraft.isEmpty ? nil : tokenDraft,
+                                newPassphrase: e2eeDraft.isEmpty ? nil : e2eeDraft,
+                                clearPassphrase: clearE2eeDraft
                             )
                             tokenDraft = ""
-                            store.showToast("同步配置已保存（Token 已加密存至 Keychain）")
+                            e2eeDraft = ""
+                            clearE2eeDraft = false
+                            store.showToast("同步配置已保存（凭据已加密存至 Keychain）")
                         }
                         Spacer()
                         Button("立即同步") {
@@ -79,6 +98,12 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     HStack {
+                        Label("端到端加密 (E2EE)", systemImage: "lock.shield")
+                        Spacer()
+                        Text(syncEngine.hasE2EEPassphrase ? "已开启" : "未开启")
+                            .foregroundStyle(syncEngine.hasE2EEPassphrase ? .green : .secondary)
+                    }
+                    HStack {
                         Label("待同步队列 (Outbox)", systemImage: "tray.full")
                         Spacer()
                         Text("\(syncEngine.pendingOpsCount) 条记录")
@@ -88,6 +113,36 @@ struct SettingsView: View {
                         Text(err)
                             .font(.caption)
                             .foregroundStyle(.red)
+                    }
+
+                    if !syncEngine.devices.isEmpty {
+                        DisclosureGroup("已授权设备 (\(syncEngine.devices.count))") {
+                            ForEach(syncEngine.devices) { dev in
+                                let isSelf = dev.device_id == syncEngine.deviceID
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(dev.device_name)\(isSelf ? "（本机）" : "")")
+                                            .font(.subheadline)
+                                        Text(dev.device_id)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if dev.revoked {
+                                        Text("已撤销")
+                                            .font(.caption)
+                                            .foregroundStyle(.red)
+                                    } else if !isSelf {
+                                        Button("撤销", role: .destructive) {
+                                            Task {
+                                                await syncEngine.revokeDevice(dev.device_id)
+                                            }
+                                        }
+                                        .font(.caption)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if !syncEngine.recentOutboxOps.isEmpty {
@@ -111,7 +166,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Kerno Sync 自主同步服务")
                 } footer: {
-                    Text("与桌面端共用同一套 Kerno Sync v1 协议；访问令牌加密保存在 iOS Keychain，冲突文件自动另存副本不覆盖本地编辑。")
+                    Text("与桌面端共用 Kerno Sync v1 协议，支持 AES-256-GCM 端到端加密、图片附件同步、大文件分块断点续传及防重放保护。")
                 }
 
                 Section("关于 Kerno iOS") {
@@ -134,6 +189,8 @@ struct SettingsView: View {
         .onAppear {
             syncEnabledDraft = syncEngine.syncEnabled
             serverURLDraft = syncEngine.serverURL
+            clearE2eeDraft = false
+            Task { await syncEngine.refreshDevices() }
         }
         .onChange(of: themePrefRaw) { _, newValue in
             (KernoThemePreference(rawValue: newValue) ?? .system).applyToWindows()

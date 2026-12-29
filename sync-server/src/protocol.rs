@@ -92,3 +92,38 @@ pub struct ErrorResponse {
     pub error: String,
     pub code: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceListResponse {
+    pub devices: Vec<DeviceRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkUploadInitRequest {
+    pub rel_path: String,
+    pub total_chunks: usize,
+    pub expected_sha256: String,
+    pub expected_rev: Option<String>,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkUploadInitResponse {
+    pub upload_id: String,
+    pub received_chunks: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkUploadPartRequest {
+    pub upload_id: String,
+    pub index: usize,
+    pub chunk_base64: String,
+    pub chunk_sha256: String,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkUploadCommitRequest {
+    pub upload_id: String,
+    pub device_id: String,
+}
