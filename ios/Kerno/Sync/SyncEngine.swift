@@ -11,8 +11,10 @@ final class SyncEngine: ObservableObject {
     @Published private(set) var pendingOpsCount: Int = 0
     @Published private(set) var lastSyncDate: Date?
     @Published private(set) var lastError: String?
+    static let defaultServerURL = "http://106.75.8.157:8787"
+
     @Published private(set) var syncEnabled: Bool = false
-    @Published private(set) var serverURL: String = "http://127.0.0.1:8787"
+    @Published private(set) var serverURL: String = SyncEngine.defaultServerURL
     @Published private(set) var hasStoredToken: Bool = false
     @Published private(set) var hasE2EEPassphrase: Bool = false
     @Published private(set) var devices: [SyncDeviceInfo] = []
@@ -85,7 +87,7 @@ final class SyncEngine: ObservableObject {
 
     private func restoreSavedProvider() {
         let enabled = UserDefaults.standard.bool(forKey: "kerno.sync.enabled")
-        let savedURL = UserDefaults.standard.string(forKey: "kerno.sync.serverURL") ?? "http://127.0.0.1:8787"
+        let savedURL = UserDefaults.standard.string(forKey: "kerno.sync.serverURL") ?? Self.defaultServerURL
         let token = KeychainStore.loadToken()
         let pass = KeychainStore.loadE2EEPassphrase()
         self.syncEnabled = enabled
@@ -115,6 +117,34 @@ final class SyncEngine: ObservableObject {
             self.status = outbox.isEmpty ? .synced : .pendingPush
         case .authExpired, .offline:
             self.status = .offline
+        }
+    }
+
+    func testConnection(url: String, tokenOverride: String?) async -> String {
+        let cleanURL = url
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let token = (tokenOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? KeychainStore.loadToken()
+            ?? ""
+        let probe = KernoCloudSyncProvider(
+            baseURL: cleanURL,
+            token: token,
+            deviceID: deviceID,
+            deviceName: UIDevice.current.name
+        )
+        let state = await probe.accountState()
+        guard case .ready = state else {
+            return "无法连接服务器 \(cleanURL)"
+        }
+        if token.isEmpty {
+            return "服务器在线，请填写访问令牌完成鉴权"
+        }
+        do {
+            let devs = try await probe.listDevices()
+            return "连接成功 · 鉴权通过（已注册 \(devs.count) 台设备）"
+        } catch {
+            return error.localizedDescription
         }
     }
 

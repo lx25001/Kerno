@@ -506,7 +506,7 @@ export async function syncGetStatus(): Promise<SyncPublicConfig> {
   if (!isTauriEnv()) {
     return {
       enabled: false,
-      server_url: "http://127.0.0.1:8787",
+      server_url: "http://106.75.8.157:8787",
       device_id: "browser-dev",
       device_name: "Browser",
       has_token: false,
@@ -545,6 +545,13 @@ export async function syncListDevices(): Promise<SyncDeviceInfo[]> {
 
 export async function syncRevokeDevice(deviceId: string): Promise<void> {
   return invoke<void>("sync_revoke_device", { deviceId });
+}
+
+export async function syncTestConnection(
+  serverUrl: string,
+  token: string | null
+): Promise<string> {
+  return invoke<string>("sync_test_connection", { serverUrl, token });
 }
 
 export async function pickMarkdownFile(): Promise<string | null> {

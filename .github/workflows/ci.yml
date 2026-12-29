@@ -2,7 +2,7 @@ name: CI (Rust, Frontend & Cross-Platform Check)
 
 on:
   push:
-    branches: ["main", "feat/*", "fix/*"]
+    branches: ["main", "kerno-sync", "iOS", "feat/*", "fix/*"]
   pull_request:
     branches: ["main"]
 

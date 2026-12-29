@@ -1,14 +1,15 @@
 use crate::sync_crypto::{decrypt_payload, encrypt_payload, generate_nonce_hex};
-use crate::workspace::{delete_entry, is_supported_doc, write_text_file};
+use crate::workspace::{delete_entry, is_supported_doc, write_bytes_atomic, write_text_file};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use walkdir::WalkDir;
+
+pub const DEFAULT_SYNC_SERVER_URL: &str = "http://106.75.8.157:8787";
 
 const CHUNK_UPLOAD_THRESHOLD: usize = 256 * 1024; // 256 KiB
 const MAX_SYNC_FILE_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB
@@ -176,7 +177,7 @@ fn load_credentials() -> StoredCredentials {
 fn default_credentials() -> StoredCredentials {
     StoredCredentials {
         enabled: false,
-        server_url: "http://127.0.0.1:8787".into(),
+        server_url: DEFAULT_SYNC_SERVER_URL.into(),
         token: String::new(),
         device_id: generate_device_id(),
         device_name: format!("Kerno-{}", std::env::consts::OS),
@@ -240,34 +241,79 @@ fn write_sync_bytes_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     {
         return Err("[UNAUTHORIZED] 拒绝写入符号链接目标".into());
     }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("[SAVE_FAILED] 创建同步目录失败: {e}"))?;
-    }
-    let parent = path
-        .parent()
-        .ok_or_else(|| "[SAVE_FAILED] 无法定位父目录".to_string())?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "sync".into());
-    let tmp = parent.join(format!(".{name}.kerno-sync-{}.tmp", now_ms()));
+    write_bytes_atomic(path, data)
+}
 
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|e| format!("[SAVE_FAILED] 创建同步临时文件失败: {e}"))?;
-    if let Err(e) = file.write_all(data).and_then(|()| file.sync_all()) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("[SAVE_FAILED] 写入同步临时文件失败: {e}"));
+pub async fn test_sync_connection(
+    server_url: &str,
+    token_override: Option<&str>,
+) -> Result<String, String> {
+    let clean_url = server_url.trim().trim_end_matches('/');
+    if !clean_url.starts_with("http://") && !clean_url.starts_with("https://") {
+        return Err("[INVALID_INPUT] 同步服务器地址必须以 http:// 或 https:// 开头".into());
     }
-    drop(file);
+    let creds = load_credentials();
+    let token = token_override
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or(creds.token.as_str());
 
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("[SAVE_FAILED] 原子替换同步文件失败: {e}"));
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("[IO_ERROR] 初始化 HTTP 客户端失败: {e}"))?;
+
+    let health_resp = client
+        .get(format!("{clean_url}/api/v1/health"))
+        .send()
+        .await
+        .map_err(|e| format!("[IO_ERROR] 无法连接同步服务器 {clean_url}: {e}"))?;
+    if !health_resp.status().is_success() {
+        return Err(format!(
+            "[IO_ERROR] 服务器健康检查失败: HTTP {}",
+            health_resp.status()
+        ));
     }
-    Ok(())
+    let health_json: serde_json::Value = health_resp
+        .json()
+        .await
+        .map_err(|e| format!("[CORRUPT_DATA] 服务器响应非合法 JSON: {e}"))?;
+    let ver = health_json
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+
+    if token.is_empty() {
+        return Ok(format!(
+            "服务器在线 (kerno-sync-server v{ver})，请填写访问令牌以完成鉴权"
+        ));
+    }
+
+    let auth_resp = with_auth_headers(
+        client.get(format!("{clean_url}/api/v1/devices")),
+        token,
+        &creds.device_id,
+    )
+    .send()
+    .await
+    .map_err(|e| format!("[IO_ERROR] 鉴权校验请求失败: {e}"))?;
+
+    if auth_resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("[UNAUTHORIZED] 服务器在线，但访问令牌无效 (401)".into());
+    }
+    if auth_resp.status() == reqwest::StatusCode::FORBIDDEN {
+        return Err("[UNAUTHORIZED] 当前设备已被撤销权限或触发防重放 (403)".into());
+    }
+    if !auth_resp.status().is_success() {
+        return Err(format!(
+            "[IO_ERROR] 鉴权校验失败: HTTP {}",
+            auth_resp.status()
+        ));
+    }
+
+    Ok(format!(
+        "连接成功 · kerno-sync-server v{ver} (鉴权与防重放通过)"
+    ))
 }
 
 pub fn save_sync_config(

@@ -20,6 +20,7 @@ use commands::export::{export_html_file, export_typst_file};
 use commands::git::{git_file_diff, git_file_history, git_quick_snapshot};
 use commands::sync::{
     sync_configure, sync_get_status, sync_list_devices, sync_now, sync_revoke_device,
+    sync_test_connection,
 };
 use commands::system::{
     PendingFiles, authorize_and_emit_files, detect_os_theme, extract_file_args, get_platform_info,
@@ -134,6 +135,7 @@ pub fn run() {
             sync_now,
             sync_list_devices,
             sync_revoke_device,
+            sync_test_connection,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Kerno application");

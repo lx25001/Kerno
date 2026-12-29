@@ -284,7 +284,12 @@ pub fn file_mtime_ms(path: &Path) -> Option<u64> {
 ///
 /// If any step fails, the temp file is cleaned up and the original file remains intact.
 pub fn write_text_file(path: &str, content: &str) -> Result<(), String> {
-    let target = Path::new(path);
+    write_bytes_atomic(Path::new(path), content.as_bytes())
+}
+
+/// Atomically writes arbitrary bytes to disk with per-path serialization and cross-platform replace
+/// (`MoveFileExW` on Windows, `fs::rename` + parent dir `sync_all()` on Unix).
+pub fn write_bytes_atomic(target: &Path, content: &[u8]) -> Result<(), String> {
     let lock = path_write_lock(target);
     let _write_guard = lock.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -327,7 +332,7 @@ pub fn write_text_file(path: &str, content: &str) -> Result<(), String> {
         if let Some(perms) = existing_perms {
             let _ = file.set_permissions(perms);
         }
-        file.write_all(content.as_bytes())
+        file.write_all(content)
             .map_err(|e| format!("[SAVE_FAILED] 写入临时文件失败: {e}"))?;
         file.sync_all()
             .map_err(|e| format!("[SAVE_FAILED] 同步文件数据到磁盘失败: {e}"))?;

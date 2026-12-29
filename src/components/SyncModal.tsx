@@ -7,6 +7,7 @@ import {
   syncListDevices,
   syncNow,
   syncRevokeDevice,
+  syncTestConnection,
   type SyncDeviceInfo,
   type SyncPublicConfig,
   type SyncReport,
@@ -29,7 +30,7 @@ export function SyncModal({
 }: SyncModalProps) {
   const [config, setConfig] = useState<SyncPublicConfig | null>(null);
   const [enabled, setEnabled] = useState(false);
-  const [serverUrl, setServerUrl] = useState("http://127.0.0.1:8787");
+  const [serverUrl, setServerUrl] = useState("http://106.75.8.157:8787");
   const [deviceName, setDeviceName] = useState("");
   const [token, setToken] = useState("");
   const [e2eePassphrase, setE2eePassphrase] = useState("");
@@ -37,6 +38,7 @@ export function SyncModal({
   const [devices, setDevices] = useState<SyncDeviceInfo[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testMsg, setTestMsg] = useState<string | null>(null);
   const [lastReport, setLastReport] = useState<SyncReport | null>(null);
 
   const loadDevices = async () => {
@@ -72,6 +74,25 @@ export function SyncModal({
   }, [open, onNotify]);
 
   if (!open) return null;
+
+  const handleTest = async () => {
+    setBusy(true);
+    setTestMsg(null);
+    try {
+      const msg = await syncTestConnection(
+        serverUrl,
+        token.trim() ? token.trim() : null
+      );
+      setTestMsg(msg);
+      onNotify(msg);
+    } catch (err) {
+      const msg = formatKernoError(err);
+      setTestMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleSave = async () => {
     setBusy(true);
@@ -178,7 +199,7 @@ export function SyncModal({
               type="text"
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8787"
+              placeholder="http://106.75.8.157:8787"
               style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--border-subtle)" }}
             />
           </label>
@@ -320,7 +341,16 @@ export function SyncModal({
             </div>
           )}
 
+          {testMsg && (
+            <div style={{ fontSize: 12, color: "var(--fg-muted)", paddingTop: 2 }}>
+              {testMsg}
+            </div>
+          )}
+
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
+            <button className="kerno-status-pill" onClick={handleTest} disabled={busy}>
+              测试连接
+            </button>
             <button className="kerno-status-pill" onClick={handleSave} disabled={busy}>
               保存配置
             </button>

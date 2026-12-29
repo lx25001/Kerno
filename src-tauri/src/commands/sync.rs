@@ -1,7 +1,7 @@
 use crate::security::AuthorizedPaths;
 use crate::sync::{
     SyncDeviceInfo, SyncPublicConfig, SyncReport, get_sync_status, list_sync_devices,
-    revoke_sync_device, save_sync_config, sync_configured_workspace,
+    revoke_sync_device, save_sync_config, sync_configured_workspace, test_sync_connection,
 };
 use std::time::Duration;
 use tauri::State;
@@ -49,4 +49,17 @@ pub async fn sync_revoke_device(device_id: String) -> Result<(), String> {
     tokio::time::timeout(Duration::from_secs(15), revoke_sync_device(&device_id))
         .await
         .map_err(|_| "[TIMEOUT] 撤销同步设备超时".to_string())?
+}
+
+#[tauri::command]
+pub async fn sync_test_connection(
+    server_url: String,
+    token: Option<String>,
+) -> Result<String, String> {
+    tokio::time::timeout(
+        Duration::from_secs(12),
+        test_sync_connection(&server_url, token.as_deref()),
+    )
+    .await
+    .map_err(|_| "[TIMEOUT] 测试连接超时".to_string())?
 }

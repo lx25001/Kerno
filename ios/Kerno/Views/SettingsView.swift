@@ -10,10 +10,11 @@ struct SettingsView: View {
     @Binding var fontSize: Double
 
     @State private var syncEnabledDraft = false
-    @State private var serverURLDraft = "http://127.0.0.1:8787"
+    @State private var serverURLDraft = SyncEngine.defaultServerURL
     @State private var tokenDraft = ""
     @State private var e2eeDraft = ""
     @State private var clearE2eeDraft = false
+    @State private var testingConnection = false
 
     var body: some View {
         NavigationStack {
@@ -64,7 +65,20 @@ struct SettingsView: View {
                     }
 
                     HStack {
-                        Button("保存同步配置") {
+                        Button("测试连接") {
+                            testingConnection = true
+                            Task {
+                                let msg = await syncEngine.testConnection(
+                                    url: serverURLDraft,
+                                    tokenOverride: tokenDraft.isEmpty ? nil : tokenDraft
+                                )
+                                testingConnection = false
+                                store.showToast(msg)
+                            }
+                        }
+                        .disabled(testingConnection)
+                        Spacer()
+                        Button("保存配置") {
                             syncEngine.configureCloudSync(
                                 enabled: syncEnabledDraft,
                                 url: serverURLDraft,
