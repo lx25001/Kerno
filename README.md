@@ -4,9 +4,9 @@
 
 # Kerno
 
-**Minimalist, Rust-Powered Markdown Editor for Windows & macOS**
+**Minimalist, Rust-Powered Markdown Editor with End-to-End Encrypted Sync (Windows, macOS & iOS)**
 
-**基于 Rust + Tauri v2 构建的极简高性能跨平台 Markdown 编辑器**
+**基于 Rust + Tauri v2 构建的极简高性能跨平台 Markdown 编辑器，内置 Kerno Sync 端到端加密多端同步**
 
 [中文介绍](#中文介绍) · [English](#english)
 
@@ -16,7 +16,7 @@
 
 ## 中文介绍
 
-**Kerno** 是一款追求 Typora 级纯净写作体验、同时在性能、知识库管理与工程能力上全面超越传统 Electron 编辑器的开源 Markdown 工具。核心引擎采用 **Rust** 编写，前端基于 **CodeMirror 6 + React + TypeScript**，Windows 正式安装包仅 **3.86 MiB**。
+**Kerno** 是一款追求 Typora 级纯净写作体验、同时在性能、知识库管理、多端同步与工程安全性上全面超越传统 Electron 编辑器的开源 Markdown 工具。桌面端采用 **Rust + Tauri v2 + CodeMirror 6 + React**，iOS 端采用原生 **SwiftUI**，并内置独立可自托管的 **Kerno Sync** 端到端加密同步服务（Windows 正式安装包仅约 **5.3 MiB**）。
 
 ### 核心特性
 
@@ -40,6 +40,10 @@
   - 一键导出独立自包含 **HTML**（内置深浅色排版样式）；
   - 内置 Rust **Markdown → Typst (`.typ`)** 转译器（支持中文字体配置、表格、代码块及 LaTeX 行内/块级公式转译），系统安装 `typst` CLI 时可直接编译输出 PDF；
   - 专用完整排版打印通道，彻底避免虚拟滚动导致的长文档打印截断问题。
+- **Kerno Sync 端到端加密多端同步（Windows / macOS / iOS）**
+  - 内置独立可自托管的 Rust 同步服务端（`sync-server/`）与零依赖 Web 管理后台（`/admin`），支持设备注册、吊销与恢复；
+  - 支持 **AES-256-GCM 端到端加密（E2EE）**、大文件断点分片上传、二进制图片/附件同步、防重放保护与三方冲突安全副本保留；
+  - 桌面端状态栏内置同步入口（支持一键测试连接、手动/自动同步与设备管理），并附带原生 SwiftUI iOS 客户端（`ios/`）。
 - **原生桌面集成（Windows & macOS）**
   - 支持 `.md` / `.markdown` / `.mdown` / `.mkd` / `.mkdn` / `.mdwn` / `.txt` **文件后缀关联**与单实例接管（双击文件自动在已有窗口以新标签页打开）；
   - Windows 自定义 NSIS 安装引导支持中英文选择、自定义安装路径、当前用户/所有用户模式及资源管理器右键「使用 Kerno 打开」；
@@ -65,18 +69,26 @@
 kerno/
 ├── public/                  # 极简 SVG 主图标与 .md 文档图标
 ├── src/
-│   ├── components/          # MarkdownEditor / PreviewPane / TitleBar / Sidebar / StatusBar / CommandPalette
-│   ├── lib/                 # CodeMirror 6 Live Preview 引擎与 Tauri IPC 封装
+│   ├── components/          # MarkdownEditor / PreviewPane / TitleBar / Sidebar / StatusBar / CommandPalette / SyncModal
+│   ├── hooks/               # useTheme / useAutoSave / useKeyboardShortcuts
+│   ├── lib/                 # CodeMirror 6 Live Preview 引擎、错误处理与 Tauri IPC 封装
 │   └── styles/              # 深浅色主题变量与印刷级排版样式
-└── src-tauri/
-    ├── nsis/                # 自定义 Windows NSIS 安装向导素材与右键菜单钩子
-    └── src/
-        ├── lib.rs           # Tauri v2 入口、单实例、系统主题同步、目录监听
-        ├── markdown.rs      # pulldown-cmark 大纲解析、中英文字数统计与 HTML 导出
-        ├── knowledge.rs     # 双向链接分析与多词相关性全文搜索
-        ├── git.rs           # Git 历史记录、Diff 与快速快照
-        ├── export.rs        # Markdown -> Typst (含 LaTeX 公式转译) 导出引擎
-        └── workspace.rs     # 安全文件树、路径穿越防护与剪贴板图片归档
+├── src-tauri/
+│   ├── nsis/                # 自定义 Windows NSIS 安装向导素材与右键菜单钩子
+│   └── src/
+│       ├── commands/        # 模块化 IPC 命令（document / workspace / git / export / sync / system）
+│       ├── services/        # 防抖文件监听服务（watcher.rs）
+│       ├── security.rs      # 后端路径授权沙箱与安全外部链接
+│       ├── drafts.rs        # v2 SHA-256 崩溃恢复草稿系统
+│       ├── sync.rs          # Kerno Sync 桌面客户端引擎（分片上传、冲突副本、Windows 原子替换）
+│       ├── sync_crypto.rs   # AES-256-GCM 端到端加密模块
+│       ├── markdown.rs      # pulldown-cmark 大纲解析、ammonia XSS 净化与 HTML 导出
+│       ├── knowledge.rs     # 增量内存索引（KnowledgeIndex）、双向链接与相关性全文搜索
+│       ├── git.rs           # Git 历史记录、Diff 与快速快照
+│       ├── export.rs        # Markdown -> Typst (含 LaTeX 公式与图片) 导出引擎
+│       └── workspace.rs     # 安全文件树、原子写盘、回收站删除与剪贴板图片归档
+├── sync-server/             # 独立 Rust Kerno Sync 服务端与内置 /admin Web 管理台
+└── ios/                     # 原生 SwiftUI iOS 客户端（支持 Keychain 与 Kerno Sync）
 ```
 
 ### 开发与构建
@@ -100,7 +112,7 @@ npm run tauri build                     # macOS
 
 ## English
 
-**Kerno** is a minimalist, high-performance, cross-platform Markdown editor built with **Rust**, **Tauri v2**, and **CodeMirror 6**. Designed to deliver Typora-grade distraction-free writing while surpassing legacy Electron editors in memory efficiency, native speed, knowledge management, and Git workflows — shipping as a **3.86 MiB** Windows installer.
+**Kerno** is a minimalist, high-performance, cross-platform Markdown editor built with **Rust**, **Tauri v2**, and **CodeMirror 6** on desktop, paired with a native **SwiftUI** iOS app and a self-hostable end-to-end encrypted **Kerno Sync** server — shipping as a ~**5.3 MiB** Windows installer.
 
 ### Key Features
 
@@ -124,6 +136,10 @@ npm run tauri build                     # macOS
   - Export self-contained **HTML** with built-in light/dark editorial stylesheets;
   - Built-in Rust **Markdown → Typst (`.typ`)** transpiler (with CJK font stack, tables, raw code blocks, and LaTeX-to-Typst math conversion) plus direct PDF compilation when the `typst` CLI is installed;
   - Dedicated full-document print pipeline that avoids CodeMirror viewport virtualization truncation on long files.
+- **Kerno Sync: End-to-End Encrypted Multi-Device Sync (Windows, macOS & iOS)**
+  - Includes a standalone self-hostable Rust sync server (`sync-server/`) with a zero-dependency Web Admin Dashboard (`/admin`) for device management, revocation, and restoration;
+  - Supports **AES-256-GCM E2EE**, resumable chunked uploads, binary asset sync, replay protection, and non-destructive conflict copies;
+  - Built-in desktop sync settings modal with connection testing, paired with the native SwiftUI iOS client (`ios/`).
 - **First-Class Windows & macOS Integration**
   - Native file associations for `.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, `.mdwn`, and `.txt` with single-instance tab forwarding;
   - Custom Windows NSIS installer wizard featuring bilingual language selection, custom install path, per-user / all-users install modes, and Explorer right-click `"Open with Kerno"` integration;

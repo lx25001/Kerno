@@ -106,6 +106,8 @@ export function TitleBar({
           </div>
         )}
         <button
+          type="button"
+          tabIndex={-1}
           className={`kerno-icon-btn ${sidebarOpen ? "is-active" : ""}`}
           onClick={onToggleSidebar}
           title={`切换侧边栏 (${modKey}\\)`}
@@ -113,6 +115,8 @@ export function TitleBar({
           <PanelLeft size={16} />
         </button>
         <button
+          type="button"
+          tabIndex={-1}
           className="kerno-icon-btn"
           onClick={onOpenFile}
           title={`打开文件 (${modKey}O)`}
@@ -120,6 +124,8 @@ export function TitleBar({
           <FolderOpen size={15} />
         </button>
         <button
+          type="button"
+          tabIndex={-1}
           className="kerno-icon-btn"
           onClick={onSaveFile}
           title={`保存 (${modKey}S)`}
