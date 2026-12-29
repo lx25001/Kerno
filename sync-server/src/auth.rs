@@ -159,6 +159,17 @@ impl AuthManager {
         self.persist_locked(&guard)
     }
 
+    pub fn restore_device(&self, device_id: &str) -> Result<(), String> {
+        let mut guard = self.devices.lock().map_err(|_| "设备锁异常".to_string())?;
+        if let Some(rec) = guard.get_mut(device_id) {
+            rec.revoked = false;
+            rec.last_seen_ms = now_ms();
+            self.persist_locked(&guard)
+        } else {
+            Err("未找到指定设备".into())
+        }
+    }
+
     fn persist_locked(&self, guard: &HashMap<String, DeviceRecord>) -> Result<(), String> {
         let json =
             serde_json::to_string_pretty(guard).map_err(|e| format!("序列化设备表失败: {e}"))?;

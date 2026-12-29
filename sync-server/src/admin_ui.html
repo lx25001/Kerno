@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Kerno Sync 管理面板</title>
+  <style>
+    :root {
+      --bg: #f8f6f2;
+      --surface: #ffffff;
+      --border: #e5e0d8;
+      --fg: #1f1d1a;
+      --muted: #767067;
+      --accent: #2c2825;
+      --accent-fg: #ffffff;
+      --ok: #1f7a4c;
+      --danger: #c93b3b;
+      --badge-ok-bg: #e7f6ee;
+      --badge-err-bg: #fdecec;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #151413;
+        --surface: #1e1d1b;
+        --border: #2e2c29;
+        --fg: #eceae4;
+        --muted: #98938a;
+        --accent: #eceae4;
+        --accent-fg: #151413;
+        --ok: #46c07d;
+        --danger: #f06a6a;
+        --badge-ok-bg: #162e21;
+        --badge-err-bg: #331919;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 60px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 24px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: var(--accent-fg);
+      display: grid; place-items: center; font-weight: 700; font-size: 16px;
+    }
+    h1 { margin: 0; font-size: 19px; font-weight: 650; }
+    .sub { color: var(--muted); font-size: 12px; }
+    .actions { display: flex; gap: 8px; align-items: center; }
+    button {
+      border: 1px solid var(--border); background: var(--surface); color: var(--fg);
+      padding: 7px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+    button.danger { color: var(--danger); border-color: var(--border); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    input[type="password"], input[type="search"] {
+      width: 100%; padding: 9px 11px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--fg); font-size: 14px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px; margin-bottom: 18px;
+    }
+    .login-box { max-width: 420px; margin: 72px auto; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+    .stat .k { font-size: 12px; color: var(--muted); }
+    .stat .v { font-size: 24px; font-weight: 650; margin-top: 4px; }
+    .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+    h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+    }
+    .badge.ok { background: var(--badge-ok-bg); color: var(--ok); }
+    .badge.err { background: var(--badge-err-bg); color: var(--danger); }
+    .err-banner {
+      background: var(--badge-err-bg); color: var(--danger);
+      border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px;
+      font-size: 13px; margin-bottom: 14px; display: none;
+    }
+    .hidden { display: none !important; }
+    .empty { color: var(--muted); font-size: 13px; padding: 16px 4px; }
+    .table-wrap { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="loginView" class="card login-box">
+      <div class="brand" style="margin-bottom:14px">
+        <div class="logo">K</div>
+        <div>
+          <h1>Kerno Sync 管理面板</h1>
+          <div class="sub">输入服务端 KERNO_SYNC_TOKEN 登录</div>
+        </div>
+      </div>
+      <div id="loginErr" class="err-banner"></div>
+      <form id="loginForm" style="display:flex;flex-direction:column;gap:12px">
+        <input id="tokenInput" type="password" placeholder="Bearer Token" autocomplete="off" required />
+        <button class="primary" type="submit">连接管理面板</button>
+      </form>
+      <div class="sub" style="margin-top:12px">Token 仅保存在当前标签页 sessionStorage，关闭页面即清除。</div>
+    </div>
+
+    <div id="appView" class="hidden">
+      <header>
+        <div class="brand">
+          <div class="logo">K</div>
+          <div>
+            <h1>Kerno Sync 管理面板</h1>
+            <div class="sub" id="serverMeta">正在加载…</div>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="refreshBtn">刷新</button>
+          <button id="logoutBtn" class="danger">退出登录</button>
+        </div>
+      </header>
+
+      <div id="appErr" class="err-banner"></div>
+
+      <div class="grid">
+        <div class="stat"><div class="k">同步游标 (seq)</div><div class="v" id="statCursor">-</div></div>
+        <div class="stat"><div class="k">活跃文档 / 附件</div><div class="v" id="statActive">-</div></div>
+        <div class="stat"><div class="k">已用存储</div><div class="v" id="statBytes">-</div></div>
+        <div class="stat"><div class="k">已注册设备</div><div class="v" id="statDevices">-</div></div>
+      </div>
+
+      <div class="card">
+        <div class="sec-head">
+          <h2>已授权设备</h2>
+          <span class="sub" id="deviceCountHint"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>设备名称</th><th>Device ID</th><th>最后活跃</th><th>状态</th><th>操作</th></tr>
+            </thead>
+            <tbody id="devicesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="sec-head">
+          <h2>同步文件索引（零知识元数据）</h2>
+          <div style="width:240px">
+            <input id="fileFilter" type="search" placeholder="筛选路径…" />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>相对路径</th><th>版本 (rev)</th><th>大小</th><th>SHA-256</th><th>来源设备</th><th>更新时间</th><th>状态</th></tr>
+            </thead>
+            <tbody id="filesBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TOKEN_KEY = "kerno_sync_admin_token";
+    let cachedFiles = [];
+
+    function genNonce() {
+      const arr = new Uint8Array(16);
+      if (window.crypto && window.crypto.getRandomValues) {
+        window.crypto.getRandomValues(arr);
+      } else {
+        for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+      }
+      return Array.from(arr, b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    async function apiFetch(path, options = {}) {
+      const token = sessionStorage.getItem(TOKEN_KEY) || "";
+      const headers = Object.assign({}, options.headers || {}, {
+        "Authorization": "Bearer " + token,
+        "X-Kerno-Timestamp": String(Date.now()),
+        "X-Kerno-Nonce": genNonce()
+      });
+      if (options.body) headers["Content-Type"] = "application/json";
+      const resp = await fetch(path, Object.assign({}, options, { headers }));
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const err = new Error(data.error || ("HTTP " + resp.status));
+        err.status = resp.status;
+        throw err;
+      }
+      return data;
+    }
+
+    function fmtBytes(n) {
+      if (n < 1024) return n + " B";
+      if (n < 1048576) return (n / 1024).toFixed(1) + " KB";
+      return (n / 1048576).toFixed(2) + " MB";
+    }
+
+    function fmtTime(ms) {
+      if (!ms) return "-";
+      return new Date(ms).toLocaleString();
+    }
+
+    function td(text, cls) {
+      const el = document.createElement("td");
+      if (cls) el.className = cls;
+      el.textContent = text;
+      return el;
+    }
+
+    function badge(text, ok) {
+      const el = document.createElement("span");
+      el.className = "badge " + (ok ? "ok" : "err");
+      el.textContent = text;
+      return el;
+    }
+
+    function renderDevices(devices) {
+      const tbody = document.getElementById("devicesBody");
+      tbody.replaceChildren();
+      document.getElementById("deviceCountHint").textContent = "共 " + devices.length + " 台设备";
+      if (!devices.length) {
+        const tr = document.createElement("tr");
+        const cell = td("暂无设备连接记录，桌面端或 iOS 完成首次同步后会显示在此处", "empty");
+        cell.colSpan = 5;
+        tr.appendChild(cell);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const d of devices) {
+        const tr = document.createElement("tr");
+        tr.appendChild(td(d.device_name || "(未命名)"));
+        tr.appendChild(td(d.device_id, "mono"));
+        tr.appendChild(td(fmtTime(d.last_seen_ms)));
+        const stCell = document.createElement("td");
+        stCell.appendChild(badge(d.revoked ? "已撤销" : "正常", !d.revoked));
+        tr.appendChild(stCell);
+
+        const opCell = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.textContent = d.revoked ? "恢复授权" : "撤销权限";
+        if (!d.revoked) btn.className = "danger";
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            const ep = d.revoked ? "/api/v1/devices/restore" : "/api/v1/devices/revoke";
+            await apiFetch(ep, { method: "POST", body: JSON.stringify({ device_id: d.device_id }) });
+            await loadOverview();
+          } catch (e) {
+            showAppError(e.message);
+            btn.disabled = false;
+          }
+        });
+        opCell.appendChild(btn);
+        tr.appendChild(opCell);
+        tbody.appendChild(tr);
+      }
+    }
+
+    function renderFiles() {
+      const q = (document.getElementById("fileFilter").value || "").trim().toLowerCase();
+      const tbody = document.getElementById("filesBody");
+      tbody.replaceChildren();
+      const list = q ? cachedFiles.filter(f => f.rel_path.toLowerCase().includes(q)) : cachedFiles;
+      if (!list.length) {
+        const tr = document.createElement("tr");
+        const cell = td(q ? "未找到匹配的文件路径" : "当前同步仓库为空", "empty");
+        cell.colSpan = 7;
+        tr.appendChild(cell);
+        tbody.appendChild(tr);
+        return;
+      }
+      for (const f of list) {
+        const tr = document.createElement("tr");
+        tr.appendChild(td(f.rel_path, "mono"));
+        tr.appendChild(td(f.rev, "mono"));
+        tr.appendChild(td(f.deleted ? "-" : fmtBytes(f.size_bytes)));
+        tr.appendChild(td(f.sha256 ? f.sha256.slice(0, 12) + "…" : "-", "mono"));
+        tr.appendChild(td(f.device_id, "mono"));
+        tr.appendChild(td(fmtTime(f.updated_at_ms)));
+        const stCell = document.createElement("td");
+        stCell.appendChild(badge(f.deleted ? "已删除墓碑" : "活跃", !f.deleted));
+        tr.appendChild(stCell);
+        tbody.appendChild(tr);
+      }
+    }
+
+    function showAppError(msg) {
+      const box = document.getElementById("appErr");
+      if (!msg) { box.style.display = "none"; return; }
+      box.textContent = msg;
+      box.style.display = "block";
+    }
+
+    async function loadOverview() {
+      showAppError("");
+      try {
+        const data = await apiFetch("/api/v1/admin/overview");
+        document.getElementById("loginView").classList.add("hidden");
+        document.getElementById("appView").classList.remove("hidden");
+        document.getElementById("serverMeta").textContent =
+          "kerno-sync-server v" + data.version + " · Protocol v" + data.protocol_version;
+        document.getElementById("statCursor").textContent = String(data.cursor);
+        document.getElementById("statActive").textContent =
+          data.active_files + (data.deleted_files ? " (墓碑 " + data.deleted_files + ")" : "");
+        document.getElementById("statBytes").textContent = fmtBytes(data.total_bytes);
+        document.getElementById("statDevices").textContent = String(data.devices.length);
+        cachedFiles = data.files || [];
+        renderDevices(data.devices || []);
+        renderFiles();
+      } catch (e) {
+        if (e.status === 401) {
+          sessionStorage.removeItem(TOKEN_KEY);
+          document.getElementById("appView").classList.add("hidden");
+          document.getElementById("loginView").classList.remove("hidden");
+          const le = document.getElementById("loginErr");
+          le.textContent = "鉴权失败：请检查 KERNO_SYNC_TOKEN";
+          le.style.display = "block";
+        } else {
+          showAppError("加载失败：" + e.message);
+        }
+      }
+    }
+
+    document.getElementById("loginForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const val = document.getElementById("tokenInput").value.trim();
+      if (!val) return;
+      document.getElementById("loginErr").style.display = "none";
+      sessionStorage.setItem(TOKEN_KEY, val);
+      document.getElementById("tokenInput").value = "";
+      await loadOverview();
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", loadOverview);
+    document.getElementById("fileFilter").addEventListener("input", renderFiles);
+    document.getElementById("logoutBtn").addEventListener("click", () => {
+      sessionStorage.removeItem(TOKEN_KEY);
+      document.getElementById("appView").classList.add("hidden");
+      document.getElementById("loginView").classList.remove("hidden");
+    });
+
+    if (sessionStorage.getItem(TOKEN_KEY)) {
+      loadOverview();
+    }
+  </script>
+</body>
+</html>

@@ -127,3 +127,16 @@ pub struct ChunkUploadCommitRequest {
     pub upload_id: String,
     pub device_id: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminOverviewResponse {
+    pub version: String,
+    pub protocol_version: u32,
+    pub cursor: u64,
+    pub total_files: usize,
+    pub active_files: usize,
+    pub deleted_files: usize,
+    pub total_bytes: u64,
+    pub devices: Vec<DeviceRecord>,
+    pub files: Vec<SyncChangeEntry>,
+}

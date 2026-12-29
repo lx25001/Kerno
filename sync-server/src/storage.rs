@@ -169,6 +169,16 @@ impl VaultStorage {
         })
     }
 
+    pub fn snapshot_overview(&self) -> Result<(u64, Vec<SyncChangeEntry>), StorageError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| StorageError::Internal("存储锁异常".into()))?;
+        let mut files: Vec<SyncChangeEntry> = guard.entries.values().cloned().collect();
+        files.sort_by_key(|e| std::cmp::Reverse(e.updated_at_ms));
+        Ok((guard.seq, files))
+    }
+
     pub fn download_file(&self, raw_path: &str) -> Result<DownloadFileResponse, StorageError> {
         let rel = validate_rel_path(raw_path)?;
         let guard = self

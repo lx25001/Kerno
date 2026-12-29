@@ -1,8 +1,8 @@
 use crate::auth::AuthManager;
 use crate::protocol::{
-    ChunkUploadCommitRequest, ChunkUploadInitRequest, ChunkUploadPartRequest, DeleteFileRequest,
-    DeviceListResponse, ErrorResponse, HealthResponse, RegisterDeviceRequest, RevokeDeviceRequest,
-    UploadFileRequest,
+    AdminOverviewResponse, ChunkUploadCommitRequest, ChunkUploadInitRequest,
+    ChunkUploadPartRequest, DeleteFileRequest, DeviceListResponse, ErrorResponse, HealthResponse,
+    RegisterDeviceRequest, RevokeDeviceRequest, UploadFileRequest,
 };
 use crate::storage::{StorageError, VaultStorage};
 use serde::Serialize;
@@ -13,6 +13,7 @@ use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
 const MAX_HTTP_BODY_BYTES: usize = 30 * 1024 * 1024; // 30 MiB (covers 20 MiB base64 payload)
+const ADMIN_UI_HTML: &str = include_str!("admin_ui.html");
 
 pub struct SyncServerState {
     pub auth: AuthManager,
@@ -113,6 +114,10 @@ async fn handle_connection(
     let path = parsed_url.path();
     let query: HashMap<String, String> = parsed_url.query_pairs().into_owned().collect();
 
+    if method == "GET" && (path == "/" || path == "/admin" || path == "/admin/") {
+        return write_html(&mut stream, ADMIN_UI_HTML).await;
+    }
+
     if method == "GET" && path == "/api/v1/health" {
         return write_json(
             &mut stream,
@@ -161,6 +166,41 @@ async fn handle_connection(
     }
 
     match (method, path) {
+        ("GET", "/api/v1/admin/overview") => {
+            let devices = match state.auth.list_devices() {
+                Ok(d) => d,
+                Err(e) => return write_bad_request(&mut stream, &e).await,
+            };
+            match state.storage.snapshot_overview() {
+                Ok((cursor, files)) => {
+                    let active_files = files.iter().filter(|f| !f.deleted).count();
+                    let deleted_files = files.len().saturating_sub(active_files);
+                    let total_bytes: u64 = files
+                        .iter()
+                        .filter(|f| !f.deleted)
+                        .map(|f| f.size_bytes as u64)
+                        .sum();
+                    write_json(
+                        &mut stream,
+                        200,
+                        "OK",
+                        &AdminOverviewResponse {
+                            version: env!("CARGO_PKG_VERSION").into(),
+                            protocol_version: 1,
+                            cursor,
+                            total_files: files.len(),
+                            active_files,
+                            deleted_files,
+                            total_bytes,
+                            devices,
+                            files,
+                        },
+                    )
+                    .await
+                }
+                Err(err) => write_storage_error(&mut stream, err).await,
+            }
+        }
         ("GET", "/api/v1/devices") => match state.auth.list_devices() {
             Ok(devices) => {
                 write_json(&mut stream, 200, "OK", &DeviceListResponse { devices }).await
@@ -187,6 +227,23 @@ async fn handle_connection(
                         200,
                         "OK",
                         &serde_json::json!({ "revoked": true }),
+                    )
+                    .await
+                }
+                Err(e) => write_bad_request(&mut stream, &e).await,
+            }
+        }
+        ("POST", "/api/v1/devices/restore") => {
+            let Ok(req) = serde_json::from_slice::<RevokeDeviceRequest>(&body) else {
+                return write_bad_request(&mut stream, "无效的恢复请求 JSON").await;
+            };
+            match state.auth.restore_device(&req.device_id) {
+                Ok(()) => {
+                    write_json(
+                        &mut stream,
+                        200,
+                        "OK",
+                        &serde_json::json!({ "restored": true }),
                     )
                     .await
                 }
@@ -385,6 +442,17 @@ async fn write_storage_error(stream: &mut TcpStream, err: StorageError) -> std::
             .await
         }
     }
+}
+
+async fn write_html(stream: &mut TcpStream, html: &str) -> std::io::Result<()> {
+    let body = html.as_bytes();
+    let header = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).await?;
+    stream.write_all(body).await?;
+    stream.flush().await
 }
 
 async fn write_json<T: Serialize>(

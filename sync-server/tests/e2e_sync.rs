@@ -624,5 +624,64 @@ async fn supports_resumable_chunked_upload_device_listing_and_replay_protection(
     assert_eq!(send_raw(raw_req.clone(), addr.clone()).await, 200);
     assert_eq!(send_raw(raw_req, addr.clone()).await, 403);
 
+    // 4. Built-in Web Admin Dashboard (/admin), overview API, and device restore
+    let (code, admin_html) = http_req(&addr, "GET", "/admin", None, None, None).await;
+    assert_eq!(code, 200);
+    assert!(String::from_utf8_lossy(&admin_html).contains("Kerno Sync 管理面板"));
+
+    let (code, _) = http_req(&addr, "GET", "/api/v1/admin/overview", None, None, None).await;
+    assert_eq!(code, 401);
+
+    let (code, ov_body) = http_req(
+        &addr,
+        "GET",
+        "/api/v1/admin/overview",
+        Some(TEST_TOKEN),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(code, 200);
+    let ov: kerno_sync_server::protocol::AdminOverviewResponse =
+        serde_json::from_slice(&ov_body).unwrap();
+    assert_eq!(ov.active_files, 1);
+    assert_eq!(ov.devices.len(), 1);
+
+    // Revoke then restore device via admin API
+    let act = serde_json::to_vec(&RevokeDeviceRequest {
+        device_id: "mac-pro".into(),
+    })
+    .unwrap();
+    let (code, _) = http_req(
+        &addr,
+        "POST",
+        "/api/v1/devices/revoke",
+        Some(TEST_TOKEN),
+        None,
+        Some(&act),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let (code, _) = http_req(
+        &addr,
+        "POST",
+        "/api/v1/devices/restore",
+        Some(TEST_TOKEN),
+        None,
+        Some(&act),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let (code, _) = http_req(
+        &addr,
+        "GET",
+        "/api/v1/sync/changes?since=0",
+        Some(TEST_TOKEN),
+        Some("mac-pro"),
+        None,
+    )
+    .await;
+    assert_eq!(code, 200);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
