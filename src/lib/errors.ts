@@ -67,6 +67,10 @@ export function parseKernoError(err: unknown): ParsedKernoError {
   };
 }
 
+export function getKernoErrorLabel(code: KernoErrorCode): string {
+  return CODE_LABELS[code];
+}
+
 export function formatKernoError(err: unknown): string {
   const parsed = parseKernoError(err);
   if (parsed.code === "UNKNOWN") {

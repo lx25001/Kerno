@@ -239,7 +239,54 @@ fn build_tree(dir: &Path, depth: usize, ctx: &mut ScanContext) -> Result<Vec<Fil
     Ok(dirs_vec)
 }
 
-/// Reads UTF-8 text safely using `O_NOFOLLOW` on Unix to prevent TOCTOU symlink substitution.
+/// Decodes text bytes supporting UTF-8 (with or without BOM), UTF-16 LE/BE (with BOM),
+/// and GB18030/GBK (common on Chinese Windows `.txt` files), while rejecting binary files.
+fn decode_text_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.is_empty() {
+        return Ok(String::new());
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF])
+        && let Ok(s) = std::str::from_utf8(rest)
+    {
+        return Ok(s.to_string());
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let (decoded, had_errors) = encoding_rs::UTF_16LE.decode_with_bom_removal(bytes);
+        if !had_errors {
+            return Ok(decoded.into_owned());
+        }
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let (decoded, had_errors) = encoding_rs::UTF_16BE.decode_with_bom_removal(bytes);
+        if !had_errors {
+            return Ok(decoded.into_owned());
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return Ok(s.to_string());
+    }
+
+    // Reject obvious binary files (NUL byte in the first 8 KiB without UTF-16 BOM)
+    let probe_len = bytes.len().min(8192);
+    if bytes[..probe_len].contains(&0) {
+        return Err("[CORRUPT_DATA] 该文件看起来是二进制文件，无法作为纯文本打开".into());
+    }
+
+    // Fallback to GB18030 (superset of GBK / GB2312, standard on Chinese Windows .txt files)
+    if let Some(decoded) =
+        encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(bytes)
+    {
+        return Ok(decoded.into_owned());
+    }
+
+    Err(
+        "[CORRUPT_DATA] 无法识别文件编码（已尝试 UTF-8、UTF-16 与 GB18030/GBK），请确认文件为纯文本格式"
+            .into(),
+    )
+}
+
+/// Reads text safely using `O_NOFOLLOW` on Unix to prevent TOCTOU symlink substitution.
+/// Automatically handles UTF-8, UTF-16 (BOM), and GB18030/GBK encoded `.txt`/`.md` files.
 pub fn read_text_file(path: &str) -> Result<String, String> {
     let mut opts = OpenOptions::new();
     opts.read(true);
@@ -263,10 +310,10 @@ pub fn read_text_file(path: &str) -> Result<String, String> {
     if !meta.is_file() {
         return Err("[INVALID_INPUT] 目标不是普通文件".into());
     }
-    let mut buf = String::new();
-    file.read_to_string(&mut buf)
-        .map_err(|e| format!("[CORRUPT_DATA] 文件内容不是有效的 UTF-8 文本: {e}"))?;
-    Ok(buf)
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw)
+        .map_err(|e| format!("[IO_ERROR] 读取文件内容失败: {e}"))?;
+    decode_text_bytes(&raw)
 }
 
 /// Returns a file's last-modified timestamp in milliseconds since UNIX_EPOCH (if readable).
@@ -696,6 +743,48 @@ mod tests {
         let subdir = dir.join("as_dir");
         fs::create_dir_all(&subdir).unwrap();
         assert!(write_text_file(&subdir.to_string_lossy(), "fail").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_utf8_bom_utf16_and_gb18030_text_files_and_rejects_binary() {
+        let dir = temp_test_dir("encodings");
+
+        // 1. UTF-8 with BOM
+        let utf8_bom = dir.join("utf8_bom.txt");
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice("你好 Kerno".as_bytes());
+        fs::write(&utf8_bom, bytes).unwrap();
+        assert_eq!(read_text_file(&utf8_bom.to_string_lossy()).unwrap(), "你好 Kerno");
+
+        // 2. GB18030 / GBK Chinese .txt
+        let gbk_file = dir.join("gbk.txt");
+        let (encoded, _, had_err) = encoding_rs::GB18030.encode("中文 GBK 文本测试\r\n第二行");
+        assert!(!had_err);
+        fs::write(&gbk_file, encoded.as_ref()).unwrap();
+        assert_eq!(
+            read_text_file(&gbk_file.to_string_lossy()).unwrap(),
+            "中文 GBK 文本测试\r\n第二行"
+        );
+
+        // 3. UTF-16 LE with BOM
+        let utf16_file = dir.join("utf16le.txt");
+        let mut u16_bytes = vec![0xFF, 0xFE];
+        for unit in "UTF16 中文测试".encode_utf16() {
+            u16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        fs::write(&utf16_file, u16_bytes).unwrap();
+        assert_eq!(
+            read_text_file(&utf16_file.to_string_lossy()).unwrap(),
+            "UTF16 中文测试"
+        );
+
+        // 4. Binary file with NUL bytes must be rejected
+        let bin_file = dir.join("binary.txt");
+        fs::write(&bin_file, [0x89, 0x50, 0x4E, 0x47, 0x00, 0x01, 0x02]).unwrap();
+        let err = read_text_file(&bin_file.to_string_lossy()).unwrap_err();
+        assert!(err.starts_with("[CORRUPT_DATA]"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -6,12 +6,16 @@
   <title>Kerno Sync 管理面板</title>
   <style>
     :root {
-      --bg: #f8f6f2;
+      --bg: #fcfbf9;
       --surface: #ffffff;
-      --border: #e5e0d8;
-      --fg: #1f1d1a;
-      --muted: #767067;
-      --accent: #2c2825;
+      --surface-subtle: #f4f3ee;
+      --border: #e6e4dc;
+      --fg: #222220;
+      --fg-strong: #141413;
+      --muted: #6e6c65;
+      --accent: #d9532f;
+      --accent-hover: #c14524;
+      --accent-soft: rgba(217, 83, 47, 0.11);
       --accent-fg: #ffffff;
       --ok: #1f7a4c;
       --danger: #c93b3b;
@@ -20,13 +24,17 @@
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #151413;
-        --surface: #1e1d1b;
-        --border: #2e2c29;
-        --fg: #eceae4;
+        --bg: #171716;
+        --surface: #1f1f1d;
+        --surface-subtle: #252522;
+        --border: #2e2e2a;
+        --fg: #e4e2dc;
+        --fg-strong: #f5f4f0;
         --muted: #98938a;
-        --accent: #eceae4;
-        --accent-fg: #151413;
+        --accent: #e86b48;
+        --accent-hover: #f07e5d;
+        --accent-soft: rgba(232, 107, 72, 0.16);
+        --accent-fg: #ffffff;
         --ok: #46c07d;
         --danger: #f06a6a;
         --badge-ok-bg: #162e21;
@@ -41,30 +49,36 @@
       color: var(--fg);
       line-height: 1.5;
     }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 60px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 12px; margin-bottom: 24px;
+      gap: 12px; margin-bottom: 22px;
     }
     .brand { display: flex; align-items: center; gap: 10px; }
     .logo {
       width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: var(--accent-fg);
       display: grid; place-items: center; font-weight: 700; font-size: 16px;
     }
-    h1 { margin: 0; font-size: 19px; font-weight: 650; }
+    h1 { margin: 0; font-size: 19px; font-weight: 650; color: var(--fg-strong); }
     .sub { color: var(--muted); font-size: 12px; }
-    .actions { display: flex; gap: 8px; align-items: center; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     button {
       border: 1px solid var(--border); background: var(--surface); color: var(--fg);
-      padding: 7px 12px; border-radius: 8px; font-size: 13px; cursor: pointer;
+      padding: 6px 12px; border-radius: 7px; font-size: 12.5px; cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     }
+    button:hover:not(:disabled) { background: var(--surface-subtle); }
     button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
     button.danger { color: var(--danger); border-color: var(--border); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    input[type="password"], input[type="search"] {
-      width: 100%; padding: 9px 11px; border-radius: 8px;
-      border: 1px solid var(--border); background: var(--surface); color: var(--fg); font-size: 14px;
+    button.sm { padding: 4px 9px; font-size: 12px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    input[type="password"], input[type="search"], select {
+      padding: 7px 10px; border-radius: 7px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--fg); font-size: 13px;
     }
+    input[type="password"] { width: 100%; padding: 9px 11px; font-size: 14px; }
+    input:focus, select:focus { outline: 1.5px solid var(--accent); outline-offset: 0; }
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
       padding: 18px; margin-bottom: 18px;
@@ -73,13 +87,39 @@
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px; }
     .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
     .stat .k { font-size: 12px; color: var(--muted); }
-    .stat .v { font-size: 24px; font-weight: 650; margin-top: 4px; }
-    .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
-    h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    .stat .v { font-size: 24px; font-weight: 650; margin-top: 4px; color: var(--fg-strong); }
+    .sec-head {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; margin-bottom: 12px;
+    }
+    h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--fg-strong); }
+    .filters {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px;
+    }
+    .filters input[type="search"] { flex: 1; min-width: 180px; }
+    .filters select { min-width: 145px; }
+    .folder-bar {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;
+    }
+    .chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px;
+      border: 1px solid var(--border); background: var(--surface-subtle); color: var(--fg);
+      cursor: pointer;
+    }
+    .chip.is-active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 500;
+    }
+    .chip .cnt { font-size: 11px; color: var(--muted); }
+    .chip.is-active .cnt { color: var(--accent); }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
-    th { font-size: 12px; color: var(--muted); font-weight: 500; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    th { font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .dir-tag {
+      display: inline-block; padding: 1px 6px; border-radius: 5px;
+      background: var(--surface-subtle); color: var(--muted); font-size: 11.5px;
+    }
     .badge {
       display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
     }
@@ -91,13 +131,20 @@
       font-size: 13px; margin-bottom: 14px; display: none;
     }
     .hidden { display: none !important; }
-    .empty { color: var(--muted); font-size: 13px; padding: 16px 4px; }
+    .empty { color: var(--muted); font-size: 13px; padding: 18px 4px; text-align: center; }
     .table-wrap { overflow-x: auto; }
+    .pager {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
+      font-size: 12.5px; color: var(--muted);
+    }
+    .pager-controls { display: flex; align-items: center; gap: 6px; }
+    .op-group { display: inline-flex; gap: 6px; align-items: center; }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div id="loginView" class="card login-box">
+    <div id="loginView" class="card login-box hidden">
       <div class="brand" style="margin-bottom:14px">
         <div class="logo">K</div>
         <div>
@@ -123,6 +170,7 @@
           </div>
         </div>
         <div class="actions">
+          <button id="copyTokenBtn" title="复制当前登录的 KERNO_SYNC_TOKEN 用于客户端配置">复制 Token</button>
           <button id="refreshBtn">刷新</button>
           <button id="logoutBtn" class="danger">退出登录</button>
         </div>
@@ -145,27 +193,74 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>设备名称</th><th>Device ID</th><th>最后活跃</th><th>状态</th><th>操作</th></tr>
+              <tr><th>设备名称</th><th>Device ID</th><th>关联文件</th><th>最后活跃</th><th>状态</th><th>操作</th></tr>
             </thead>
             <tbody id="devicesBody"></tbody>
           </table>
+        </div>
+        <div id="devicesPager" class="pager hidden">
+          <span id="devicesPageInfo"></span>
+          <div class="pager-controls">
+            <button id="devPrevBtn" class="sm">上一页</button>
+            <button id="devNextBtn" class="sm">下一页</button>
+          </div>
         </div>
       </div>
 
       <div class="card">
         <div class="sec-head">
           <h2>同步文件索引（零知识元数据）</h2>
-          <div style="width:240px">
-            <input id="fileFilter" type="search" placeholder="筛选路径…" />
-          </div>
+          <span class="sub" id="fileSummaryHint"></span>
         </div>
+
+        <div class="filters">
+          <input id="fileFilter" type="search" placeholder="搜索文件名、路径或设备名…" />
+          <select id="deviceFilter" aria-label="按设备筛选">
+            <option value="">全部设备</option>
+          </select>
+          <select id="folderFilter" aria-label="按文件夹筛选">
+            <option value="">全部文件夹</option>
+          </select>
+          <select id="statusFilter" aria-label="按状态筛选">
+            <option value="all">全部状态</option>
+            <option value="active">仅活跃文件</option>
+            <option value="deleted">仅已删除墓碑</option>
+          </select>
+          <button id="resetFilterBtn" class="sm">重置筛选</button>
+        </div>
+
+        <div id="folderBar" class="folder-bar"></div>
+
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>相对路径</th><th>版本 (rev)</th><th>大小</th><th>SHA-256</th><th>来源设备</th><th>更新时间</th><th>状态</th></tr>
+              <tr><th>文件夹</th><th>文件</th><th>版本</th><th>大小</th><th>SHA-256</th><th>来源设备</th><th>更新时间</th><th>状态</th></tr>
             </thead>
             <tbody id="filesBody"></tbody>
           </table>
+        </div>
+
+        <div id="filesPager" class="pager">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span id="filesPageInfo">共 0 条</span>
+            <label style="display:inline-flex;align-items:center;gap:5px">
+              <span>每页</span>
+              <select id="pageSizeSelect" style="padding:3px 6px;font-size:12px">
+                <option value="10">10</option>
+                <option value="20" selected>20</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+              </select>
+              <span>条</span>
+            </label>
+          </div>
+          <div class="pager-controls">
+            <button id="firstPageBtn" class="sm">首页</button>
+            <button id="prevPageBtn" class="sm">上一页</button>
+            <span id="pageNumLabel" class="mono">1 / 1</span>
+            <button id="nextPageBtn" class="sm">下一页</button>
+            <button id="lastPageBtn" class="sm">末页</button>
+          </div>
         </div>
       </div>
     </div>
@@ -173,7 +268,16 @@
 
   <script>
     const TOKEN_KEY = "kerno_sync_admin_token";
+    const ROOT_FOLDER_KEY = "__ROOT__";
+
+    let cachedDevices = [];
     let cachedFiles = [];
+    let deviceNameMap = new Map();
+
+    let filePage = 1;
+    let filePageSize = 20;
+    let devPage = 1;
+    const devPageSize = 10;
 
     function genNonce() {
       const arr = new Uint8Array(16);
@@ -214,9 +318,32 @@
       return new Date(ms).toLocaleString();
     }
 
-    function td(text, cls) {
+    function getFolderKey(relPath) {
+      const norm = (relPath || "").replace(/\\/g, "/");
+      const idx = norm.lastIndexOf("/");
+      if (idx <= 0) return ROOT_FOLDER_KEY;
+      return norm.slice(0, idx);
+    }
+
+    function getFileName(relPath) {
+      const norm = (relPath || "").replace(/\\/g, "/");
+      const idx = norm.lastIndexOf("/");
+      return idx >= 0 ? norm.slice(idx + 1) : norm;
+    }
+
+    function getFolderLabel(key) {
+      return key === ROOT_FOLDER_KEY ? "根目录 (/)" : key + "/";
+    }
+
+    function getDeviceDisplay(deviceId) {
+      const name = deviceNameMap.get(deviceId);
+      return name ? name : (deviceId || "-");
+    }
+
+    function td(text, cls, title) {
       const el = document.createElement("td");
       if (cls) el.className = cls;
+      if (title) el.title = title;
       el.textContent = text;
       return el;
     }
@@ -228,31 +355,182 @@
       return el;
     }
 
-    function renderDevices(devices) {
+    function showView(view) {
+      const loginEl = document.getElementById("loginView");
+      const appEl = document.getElementById("appView");
+      if (view === "app") {
+        loginEl.classList.add("hidden");
+        appEl.classList.remove("hidden");
+      } else {
+        appEl.classList.add("hidden");
+        loginEl.classList.remove("hidden");
+      }
+    }
+
+    function showAppError(msg) {
+      const box = document.getElementById("appErr");
+      if (!msg) { box.style.display = "none"; return; }
+      box.textContent = msg;
+      box.style.display = "block";
+    }
+
+    function populateFilterOptions() {
+      const devSelect = document.getElementById("deviceFilter");
+      const prevDev = devSelect.value;
+      const devCounts = new Map();
+      for (const f of cachedFiles) {
+        devCounts.set(f.device_id, (devCounts.get(f.device_id) || 0) + 1);
+      }
+
+      devSelect.replaceChildren();
+      const allDevOpt = document.createElement("option");
+      allDevOpt.value = "";
+      allDevOpt.textContent = "全部设备 (" + cachedFiles.length + ")";
+      devSelect.appendChild(allDevOpt);
+
+      const knownIds = new Set();
+      for (const d of cachedDevices) {
+        knownIds.add(d.device_id);
+        const opt = document.createElement("option");
+        opt.value = d.device_id;
+        opt.textContent = (d.device_name || d.device_id) + " (" + (devCounts.get(d.device_id) || 0) + ")";
+        devSelect.appendChild(opt);
+      }
+      for (const [id, count] of devCounts.entries()) {
+        if (knownIds.has(id)) continue;
+        const opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = id + " (" + count + ")";
+        devSelect.appendChild(opt);
+      }
+      devSelect.value = Array.from(devSelect.options).some(o => o.value === prevDev) ? prevDev : "";
+
+      // Folder options & chips based on current device filter
+      const activeDev = devSelect.value;
+      const folderSource = activeDev
+        ? cachedFiles.filter(f => f.device_id === activeDev)
+        : cachedFiles;
+
+      const folderCounts = new Map();
+      for (const f of folderSource) {
+        const key = getFolderKey(f.rel_path);
+        folderCounts.set(key, (folderCounts.get(key) || 0) + 1);
+      }
+
+      const sortedFolders = Array.from(folderCounts.keys()).sort((a, b) => {
+        if (a === ROOT_FOLDER_KEY) return -1;
+        if (b === ROOT_FOLDER_KEY) return 1;
+        return a.localeCompare(b);
+      });
+
+      const folderSelect = document.getElementById("folderFilter");
+      const prevFolder = folderSelect.value;
+      folderSelect.replaceChildren();
+      const allFolderOpt = document.createElement("option");
+      allFolderOpt.value = "";
+      allFolderOpt.textContent = "全部文件夹 (" + folderSource.length + ")";
+      folderSelect.appendChild(allFolderOpt);
+
+      for (const key of sortedFolders) {
+        const opt = document.createElement("option");
+        opt.value = key;
+        opt.textContent = getFolderLabel(key) + " (" + folderCounts.get(key) + ")";
+        folderSelect.appendChild(opt);
+      }
+      folderSelect.value = Array.from(folderSelect.options).some(o => o.value === prevFolder) ? prevFolder : "";
+
+      renderFolderBar(sortedFolders, folderCounts, folderSource.length, folderSelect.value);
+    }
+
+    function renderFolderBar(sortedFolders, folderCounts, totalCount, activeFolder) {
+      const bar = document.getElementById("folderBar");
+      bar.replaceChildren();
+      if (sortedFolders.length === 0) return;
+
+      const addChip = (value, label, count) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip" + (activeFolder === value ? " is-active" : "");
+        const txt = document.createElement("span");
+        txt.textContent = label;
+        const cnt = document.createElement("span");
+        cnt.className = "cnt";
+        cnt.textContent = String(count);
+        btn.appendChild(txt);
+        btn.appendChild(cnt);
+        btn.addEventListener("click", () => {
+          document.getElementById("folderFilter").value = value;
+          filePage = 1;
+          populateFilterOptions();
+          renderFiles();
+        });
+        bar.appendChild(btn);
+      };
+
+      addChip("", "全部文件夹", totalCount);
+      for (const key of sortedFolders.slice(0, 14)) {
+        addChip(key, getFolderLabel(key), folderCounts.get(key) || 0);
+      }
+    }
+
+    function renderDevices() {
       const tbody = document.getElementById("devicesBody");
       tbody.replaceChildren();
-      document.getElementById("deviceCountHint").textContent = "共 " + devices.length + " 台设备";
-      if (!devices.length) {
+      const total = cachedDevices.length;
+      document.getElementById("deviceCountHint").textContent = "共 " + total + " 台设备";
+
+      const fileCountByDev = new Map();
+      for (const f of cachedFiles) {
+        if (!f.deleted) {
+          fileCountByDev.set(f.device_id, (fileCountByDev.get(f.device_id) || 0) + 1);
+        }
+      }
+
+      if (!total) {
+        document.getElementById("devicesPager").classList.add("hidden");
         const tr = document.createElement("tr");
         const cell = td("暂无设备连接记录，桌面端或 iOS 完成首次同步后会显示在此处", "empty");
-        cell.colSpan = 5;
+        cell.colSpan = 6;
         tr.appendChild(cell);
         tbody.appendChild(tr);
         return;
       }
-      for (const d of devices) {
+
+      const totalPages = Math.max(1, Math.ceil(total / devPageSize));
+      if (devPage > totalPages) devPage = totalPages;
+      const start = (devPage - 1) * devPageSize;
+      const slice = cachedDevices.slice(start, start + devPageSize);
+
+      for (const d of slice) {
         const tr = document.createElement("tr");
         tr.appendChild(td(d.device_name || "(未命名)"));
         tr.appendChild(td(d.device_id, "mono"));
+        tr.appendChild(td((fileCountByDev.get(d.device_id) || 0) + " 个"));
         tr.appendChild(td(fmtTime(d.last_seen_ms)));
         const stCell = document.createElement("td");
         stCell.appendChild(badge(d.revoked ? "已撤销" : "正常", !d.revoked));
         tr.appendChild(stCell);
 
         const opCell = document.createElement("td");
+        const group = document.createElement("div");
+        group.className = "op-group";
+
+        const filterBtn = document.createElement("button");
+        filterBtn.className = "sm";
+        filterBtn.textContent = "查看文件";
+        filterBtn.addEventListener("click", () => {
+          document.getElementById("deviceFilter").value = d.device_id;
+          document.getElementById("folderFilter").value = "";
+          filePage = 1;
+          populateFilterOptions();
+          renderFiles();
+          document.getElementById("fileFilter").scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+        group.appendChild(filterBtn);
+
         const btn = document.createElement("button");
+        btn.className = d.revoked ? "sm" : "sm danger";
         btn.textContent = d.revoked ? "恢复授权" : "撤销权限";
-        if (!d.revoked) btn.className = "danger";
         btn.addEventListener("click", async () => {
           btn.disabled = true;
           try {
@@ -264,32 +542,106 @@
             btn.disabled = false;
           }
         });
-        opCell.appendChild(btn);
+        group.appendChild(btn);
+
+        opCell.appendChild(group);
         tr.appendChild(opCell);
         tbody.appendChild(tr);
       }
+
+      const pager = document.getElementById("devicesPager");
+      if (totalPages > 1) {
+        pager.classList.remove("hidden");
+        document.getElementById("devicesPageInfo").textContent =
+          "第 " + devPage + " / " + totalPages + " 页（共 " + total + " 台）";
+        document.getElementById("devPrevBtn").disabled = devPage <= 1;
+        document.getElementById("devNextBtn").disabled = devPage >= totalPages;
+      } else {
+        pager.classList.add("hidden");
+      }
+    }
+
+    function getFilteredFiles() {
+      const q = (document.getElementById("fileFilter").value || "").trim().toLowerCase();
+      const dev = document.getElementById("deviceFilter").value;
+      const folder = document.getElementById("folderFilter").value;
+      const status = document.getElementById("statusFilter").value;
+
+      return cachedFiles.filter(f => {
+        if (dev && f.device_id !== dev) return false;
+        if (folder && getFolderKey(f.rel_path) !== folder) return false;
+        if (status === "active" && f.deleted) return false;
+        if (status === "deleted" && !f.deleted) return false;
+        if (q) {
+          const pathMatch = (f.rel_path || "").toLowerCase().includes(q);
+          const devMatch = getDeviceDisplay(f.device_id).toLowerCase().includes(q)
+            || (f.device_id || "").toLowerCase().includes(q);
+          if (!pathMatch && !devMatch) return false;
+        }
+        return true;
+      });
     }
 
     function renderFiles() {
-      const q = (document.getElementById("fileFilter").value || "").trim().toLowerCase();
+      const list = getFilteredFiles();
       const tbody = document.getElementById("filesBody");
       tbody.replaceChildren();
-      const list = q ? cachedFiles.filter(f => f.rel_path.toLowerCase().includes(q)) : cachedFiles;
-      if (!list.length) {
+
+      const total = list.length;
+      const totalPages = Math.max(1, Math.ceil(total / filePageSize));
+      if (filePage > totalPages) filePage = totalPages;
+      if (filePage < 1) filePage = 1;
+
+      const start = (filePage - 1) * filePageSize;
+      const slice = list.slice(start, start + filePageSize);
+
+      document.getElementById("fileSummaryHint").textContent =
+        total === cachedFiles.length
+          ? "共 " + total + " 个条目"
+          : "已筛选 " + total + " / " + cachedFiles.length + " 个条目";
+
+      document.getElementById("filesPageInfo").textContent =
+        total === 0
+          ? "共 0 条"
+          : "显示 " + (start + 1) + "–" + Math.min(start + filePageSize, total) + " 条，共 " + total + " 条";
+      document.getElementById("pageNumLabel").textContent = filePage + " / " + totalPages;
+      document.getElementById("firstPageBtn").disabled = filePage <= 1;
+      document.getElementById("prevPageBtn").disabled = filePage <= 1;
+      document.getElementById("nextPageBtn").disabled = filePage >= totalPages;
+      document.getElementById("lastPageBtn").disabled = filePage >= totalPages;
+
+      if (!slice.length) {
         const tr = document.createElement("tr");
-        const cell = td(q ? "未找到匹配的文件路径" : "当前同步仓库为空", "empty");
-        cell.colSpan = 7;
+        const cell = td(cachedFiles.length ? "当前筛选条件下没有匹配文件" : "当前同步仓库为空", "empty");
+        cell.colSpan = 8;
         tr.appendChild(cell);
         tbody.appendChild(tr);
         return;
       }
-      for (const f of list) {
+
+      for (const f of slice) {
         const tr = document.createElement("tr");
-        tr.appendChild(td(f.rel_path, "mono"));
+        const folderKey = getFolderKey(f.rel_path);
+        const dirCell = document.createElement("td");
+        const dirTag = document.createElement("span");
+        dirTag.className = "dir-tag mono";
+        dirTag.textContent = getFolderLabel(folderKey);
+        dirTag.style.cursor = "pointer";
+        dirTag.title = "点击筛选此文件夹";
+        dirTag.addEventListener("click", () => {
+          document.getElementById("folderFilter").value = folderKey;
+          filePage = 1;
+          populateFilterOptions();
+          renderFiles();
+        });
+        dirCell.appendChild(dirTag);
+        tr.appendChild(dirCell);
+
+        tr.appendChild(td(getFileName(f.rel_path), "mono", f.rel_path));
         tr.appendChild(td(f.rev, "mono"));
         tr.appendChild(td(f.deleted ? "-" : fmtBytes(f.size_bytes)));
-        tr.appendChild(td(f.sha256 ? f.sha256.slice(0, 12) + "…" : "-", "mono"));
-        tr.appendChild(td(f.device_id, "mono"));
+        tr.appendChild(td(f.sha256 ? f.sha256.slice(0, 12) + "…" : "-", "mono", f.sha256 || ""));
+        tr.appendChild(td(getDeviceDisplay(f.device_id), "", f.device_id));
         tr.appendChild(td(fmtTime(f.updated_at_ms)));
         const stCell = document.createElement("td");
         stCell.appendChild(badge(f.deleted ? "已删除墓碑" : "活跃", !f.deleted));
@@ -298,38 +650,38 @@
       }
     }
 
-    function showAppError(msg) {
-      const box = document.getElementById("appErr");
-      if (!msg) { box.style.display = "none"; return; }
-      box.textContent = msg;
-      box.style.display = "block";
-    }
-
     async function loadOverview() {
       showAppError("");
       try {
         const data = await apiFetch("/api/v1/admin/overview");
-        document.getElementById("loginView").classList.add("hidden");
-        document.getElementById("appView").classList.remove("hidden");
+        showView("app");
         document.getElementById("serverMeta").textContent =
           "kerno-sync-server v" + data.version + " · Protocol v" + data.protocol_version;
         document.getElementById("statCursor").textContent = String(data.cursor);
         document.getElementById("statActive").textContent =
           data.active_files + (data.deleted_files ? " (墓碑 " + data.deleted_files + ")" : "");
         document.getElementById("statBytes").textContent = fmtBytes(data.total_bytes);
-        document.getElementById("statDevices").textContent = String(data.devices.length);
+        document.getElementById("statDevices").textContent = String((data.devices || []).length);
+
+        cachedDevices = data.devices || [];
         cachedFiles = data.files || [];
-        renderDevices(data.devices || []);
+        deviceNameMap = new Map();
+        for (const d of cachedDevices) {
+          if (d.device_name) deviceNameMap.set(d.device_id, d.device_name);
+        }
+
+        renderDevices();
+        populateFilterOptions();
         renderFiles();
       } catch (e) {
         if (e.status === 401) {
           sessionStorage.removeItem(TOKEN_KEY);
-          document.getElementById("appView").classList.add("hidden");
-          document.getElementById("loginView").classList.remove("hidden");
+          showView("login");
           const le = document.getElementById("loginErr");
           le.textContent = "鉴权失败：请检查 KERNO_SYNC_TOKEN";
           le.style.display = "block";
         } else {
+          showView("app");
           showAppError("加载失败：" + e.message);
         }
       }
@@ -342,19 +694,81 @@
       document.getElementById("loginErr").style.display = "none";
       sessionStorage.setItem(TOKEN_KEY, val);
       document.getElementById("tokenInput").value = "";
+      showView("app");
       await loadOverview();
     });
 
-    document.getElementById("refreshBtn").addEventListener("click", loadOverview);
-    document.getElementById("fileFilter").addEventListener("input", renderFiles);
-    document.getElementById("logoutBtn").addEventListener("click", () => {
-      sessionStorage.removeItem(TOKEN_KEY);
-      document.getElementById("appView").classList.add("hidden");
-      document.getElementById("loginView").classList.remove("hidden");
+    document.getElementById("copyTokenBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("copyTokenBtn");
+      const token = sessionStorage.getItem(TOKEN_KEY) || "";
+      if (!token) return;
+      try {
+        await navigator.clipboard.writeText(token);
+        btn.textContent = "已复制 Token";
+        setTimeout(() => { btn.textContent = "复制 Token"; }, 1800);
+      } catch {
+        showAppError("浏览器未授予剪贴板权限，请通过 HTTPS 或 localhost 访问，或在服务端环境变量查看 KERNO_SYNC_TOKEN。");
+      }
     });
 
+    document.getElementById("refreshBtn").addEventListener("click", loadOverview);
+    document.getElementById("logoutBtn").addEventListener("click", () => {
+      sessionStorage.removeItem(TOKEN_KEY);
+      showView("login");
+    });
+
+    document.getElementById("fileFilter").addEventListener("input", () => {
+      filePage = 1;
+      renderFiles();
+    });
+    document.getElementById("deviceFilter").addEventListener("change", () => {
+      document.getElementById("folderFilter").value = "";
+      filePage = 1;
+      populateFilterOptions();
+      renderFiles();
+    });
+    document.getElementById("folderFilter").addEventListener("change", () => {
+      filePage = 1;
+      populateFilterOptions();
+      renderFiles();
+    });
+    document.getElementById("statusFilter").addEventListener("change", () => {
+      filePage = 1;
+      renderFiles();
+    });
+    document.getElementById("resetFilterBtn").addEventListener("click", () => {
+      document.getElementById("fileFilter").value = "";
+      document.getElementById("deviceFilter").value = "";
+      document.getElementById("folderFilter").value = "";
+      document.getElementById("statusFilter").value = "all";
+      filePage = 1;
+      populateFilterOptions();
+      renderFiles();
+    });
+
+    document.getElementById("pageSizeSelect").addEventListener("change", (e) => {
+      filePageSize = Number(e.target.value) || 20;
+      filePage = 1;
+      renderFiles();
+    });
+    document.getElementById("firstPageBtn").addEventListener("click", () => { filePage = 1; renderFiles(); });
+    document.getElementById("prevPageBtn").addEventListener("click", () => { filePage = Math.max(1, filePage - 1); renderFiles(); });
+    document.getElementById("nextPageBtn").addEventListener("click", () => { filePage += 1; renderFiles(); });
+    document.getElementById("lastPageBtn").addEventListener("click", () => {
+      const total = getFilteredFiles().length;
+      filePage = Math.max(1, Math.ceil(total / filePageSize));
+      renderFiles();
+    });
+
+    document.getElementById("devPrevBtn").addEventListener("click", () => { devPage = Math.max(1, devPage - 1); renderDevices(); });
+    document.getElementById("devNextBtn").addEventListener("click", () => { devPage += 1; renderDevices(); });
+
+    // Prevent flash of login page when refreshing an already-authenticated tab
     if (sessionStorage.getItem(TOKEN_KEY)) {
+      showView("app");
       loadOverview();
+    } else {
+      showView("login");
     }
   </script>
 </body>

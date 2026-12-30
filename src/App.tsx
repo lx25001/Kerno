@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
 import { FileCheck2, X } from "lucide-react";
+import { AlertModal, type AlertDialogState } from "./components/AlertModal";
 import { CommandPalette } from "./components/CommandPalette";
 import {
   MarkdownEditor,
@@ -15,7 +16,11 @@ import { TitleBar } from "./components/TitleBar";
 import { useAutoSave } from "./hooks/useAutoSave";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useTheme } from "./hooks/useTheme";
-import { formatKernoError } from "./lib/errors";
+import {
+  formatKernoError,
+  getKernoErrorLabel,
+  parseKernoError,
+} from "./lib/errors";
 import {
   analyzeMarkdown,
   clearDrafts,
@@ -144,6 +149,7 @@ export function App() {
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [alertDialog, setAlertDialog] = useState<AlertDialogState | null>(null);
   const [mode, setMode] = useState<EditorMode>("wysiwyg");
   const [autoSave, setAutoSave] = useState(
     () => localStorage.getItem("kerno-autosave") !== "0"
@@ -204,6 +210,18 @@ export function App() {
     setStatusMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setStatusMessage(null), 2600);
+  }, []);
+
+  const showErrorDialog = useCallback((err: unknown, title = "操作失败") => {
+    const parsed = parseKernoError(err);
+    const badge =
+      parsed.code !== "UNKNOWN" ? getKernoErrorLabel(parsed.code) : undefined;
+    setAlertDialog({
+      title,
+      badge,
+      message: parsed.message,
+      tone: "error",
+    });
   }, []);
 
   const recordRecentFile = useCallback((filePath: string) => {
@@ -371,7 +389,7 @@ export function App() {
             : `已恢复 ${drafts.length} 份未保存草稿`
         );
       })
-      .catch((err) => showToast(formatKernoError(err)));
+      .catch((err) => showErrorDialog(err, "草稿恢复失败"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -491,10 +509,10 @@ export function App() {
           window.setTimeout(() => editorRef.current?.scrollToLine(jumpLine), 60);
         }
       } catch (err) {
-        showToast(String(err));
+        showErrorDialog(err, "无法打开文件");
       }
     },
-    [recordRecentFile, showToast]
+    [recordRecentFile, showErrorDialog]
   );
 
   // Open [[wikilink]] (jump to existing note or create in workspace)
@@ -519,10 +537,10 @@ export function App() {
         await loadFolder(workspaceRoot);
         await openFileByPath(created);
       } catch (err) {
-        showToast(String(err));
+        showErrorDialog(err, "创建双链笔记失败");
       }
     },
-    [fileTree, workspaceRoot, openFileByPath, loadFolder, showToast]
+    [fileTree, workspaceRoot, openFileByPath, loadFolder, showToast, showErrorDialog]
   );
 
   // Handle OS file-association opens & drag-and-drop (authorized and emitted by Rust)
@@ -625,10 +643,10 @@ export function App() {
         recordRecentFile(targetPath);
         showToast(forceSaveAs ? "已另存为" : "已保存");
       } catch (err) {
-        showToast(String(err));
+        showErrorDialog(err, "保存文件失败");
       }
     },
-    [activeTab, recordRecentFile, showToast]
+    [activeTab, recordRecentFile, showToast, showErrorDialog]
   );
 
   const handleNewTab = useCallback(() => {
@@ -700,9 +718,9 @@ export function App() {
       );
       showToast("已导出 HTML");
     } catch (err) {
-      showToast(String(err));
+      showErrorDialog(err, "导出 HTML 失败");
     }
-  }, [activeTab, resolvedTheme, showToast]);
+  }, [activeTab, resolvedTheme, showToast, showErrorDialog]);
 
   const handleExportTypst = useCallback(
     async (asPdf = false) => {
@@ -720,10 +738,10 @@ export function App() {
         );
         showToast(msg);
       } catch (err) {
-        showToast(String(err));
+        showErrorDialog(err, "导出 Typst 失败");
       }
     },
-    [activeTab, showToast]
+    [activeTab, showToast, showErrorDialog]
   );
 
   const handlePrintPdf = useCallback(async () => {
@@ -1067,6 +1085,8 @@ export function App() {
         onOpenSync={() => setSyncModalOpen(true)}
         statusMessage={statusMessage}
       />
+
+      <AlertModal dialog={alertDialog} onClose={() => setAlertDialog(null)} />
 
       <SyncModal
         open={syncModalOpen}

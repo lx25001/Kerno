@@ -1,6 +1,8 @@
+[workspace]
+
 [package]
 name = "kerno-sync-server"
-version = "0.1.3"
+version = "0.1.5"
 edition = "2024"
 description = "Kerno Sync — Independent, local-first cross-device sync server for Kerno Desktop & iOS"
 
