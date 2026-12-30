@@ -6,7 +6,7 @@ use crate::knowledge::{KnowledgeIndex, update_wikilinks_on_rename};
 use crate::markdown::{AnalysisResult, analyze_document, render_html_fragment};
 use crate::security::AuthorizedPaths;
 use crate::workspace::{
-    create_new_file, create_new_folder, delete_entry, read_text_file, rename_entry,
+    create_new_file, create_new_folder, delete_entry, file_mtime_ms, read_text_file, rename_entry,
     save_image_asset, write_text_file,
 };
 use std::path::Path;
@@ -52,6 +52,15 @@ pub fn clear_drafts() -> Result<(), String> {
 pub fn read_document(auth: State<'_, AuthorizedPaths>, path: String) -> Result<String, String> {
     let canon = auth.verify_read(&path)?;
     read_text_file(&canon.to_string_lossy())
+}
+
+#[tauri::command]
+pub fn get_document_mtime(
+    auth: State<'_, AuthorizedPaths>,
+    path: String,
+) -> Result<Option<u64>, String> {
+    let canon = auth.verify_read(&path)?;
+    Ok(file_mtime_ms(&canon))
 }
 
 #[tauri::command]

@@ -29,6 +29,7 @@ import {
   createDocument,
   exportHtmlFile,
   exportTypstFile,
+  getDocumentMtime,
   getPlatformInfo,
   getTrustedSession,
   isDefaultMarkdownApp,
@@ -160,6 +161,8 @@ export function App() {
   const [activeLine, setActiveLine] = useState(1);
   const [printHtml, setPrintHtml] = useState<string | null>(null);
   const lastSelfWriteRef = useRef<Map<string, number>>(new Map());
+  const lastKnownMtimeRef = useRef<Map<string, number>>(new Map());
+  const reloadInFlightRef = useRef(false);
   const { themePref, setThemePref, resolvedTheme } = useTheme();
 
   const [tabs, setTabs] = useState<TabDoc[]>([
@@ -417,8 +420,10 @@ export function App() {
 
   // External file change listener via Rust notify
   useEffect(() => {
+    let disposed = false;
     let unlisten: (() => void) | null = null;
     onFileChanged(async (changedPaths) => {
+      if (disposed) return;
       if (workspaceRoot) {
         listWorkspace(workspaceRoot)
           .then((tree) => setFileTree(tree))
@@ -435,6 +440,10 @@ export function App() {
         if (!openTab) continue;
         try {
           const fresh = await readDocument(changed);
+          const mtime = await getDocumentMtime(changed);
+          if (mtime !== null) {
+            lastKnownMtimeRef.current.set(changedKey, mtime);
+          }
           if (fresh === openTab.content) continue;
           if (openTab.content === openTab.savedContent) {
             setTabs((prev) =>
@@ -466,10 +475,129 @@ export function App() {
         }
       }
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [workspaceRoot, isMac, showToast]);
+
+  const reloadOpenTabsFromDisk = useCallback(
+    async (options?: { promptOnDirty?: boolean; reason?: string }) => {
+      if (reloadInFlightRef.current) return;
+      reloadInFlightRef.current = true;
+      try {
+        const promptOnDirty = options?.promptOnDirty ?? true;
+        const reason = options?.reason ?? "外部修改";
+        const snapshot = tabsRef.current.filter((t) => Boolean(t.path));
+        let reloadedCount = 0;
+
+        for (const tab of snapshot) {
+          if (!tab.path) continue;
+          const key = normalizePathKey(tab.path, isMacRef.current);
+          const lastSelf = lastSelfWriteRef.current.get(key) ?? 0;
+          if (Date.now() - lastSelf < 900) continue;
+
+          try {
+            const fresh = await readDocument(tab.path);
+            const mtime = await getDocumentMtime(tab.path);
+            if (mtime !== null) {
+              lastKnownMtimeRef.current.set(key, mtime);
+            }
+            const latest = tabsRef.current.find((t) => t.id === tab.id);
+            if (!latest || fresh === latest.content) continue;
+
+            if (latest.content === latest.savedContent) {
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t.id === latest.id
+                    ? { ...t, content: fresh, savedContent: fresh }
+                    : t
+                )
+              );
+              reloadedCount += 1;
+            } else if (promptOnDirty) {
+              const reload = await confirmAction(
+                `文档「${latest.title}」已因${reason}产生新内容，且您当前有未保存更改。\n\n点击「确定」加载磁盘最新版本（放弃当前未保存内容）；点击「取消」保留当前编辑。`,
+                "文件更新冲突"
+              );
+              if (reload) {
+                setTabs((prev) =>
+                  prev.map((t) =>
+                    t.id === latest.id
+                      ? { ...t, content: fresh, savedContent: fresh }
+                      : t
+                  )
+                );
+                reloadedCount += 1;
+              }
+            }
+          } catch {
+            // Ignore deleted or temporarily inaccessible file
+          }
+        }
+
+        if (reloadedCount > 0 && options?.reason) {
+          showToast(`已刷新 ${reloadedCount} 个已打开文档`);
+        }
+      } finally {
+        reloadInFlightRef.current = false;
+      }
+    },
+    [showToast]
+  );
+
+  // Re-check open tabs when returning focus to the window (covers external edits outside watched folder)
+  useEffect(() => {
+    const onFocus = () => {
+      void reloadOpenTabsFromDisk({ promptOnDirty: true });
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [reloadOpenTabsFromDisk]);
+
+  // Lightweight mtime poll on active file so external AI/editor writes refresh live
+  // even when Kerno stays focused and no workspace folder is open
+  useEffect(() => {
+    const activePath = activeTab.path;
+    if (!activePath) return;
+    let cancelled = false;
+    const key = normalizePathKey(activePath, isMacRef.current);
+
+    void getDocumentMtime(activePath).then((mtime) => {
+      if (!cancelled && mtime !== null && !lastKnownMtimeRef.current.has(key)) {
+        lastKnownMtimeRef.current.set(key, mtime);
+      }
+    });
+
+    const timer = window.setInterval(async () => {
+      if (cancelled || document.hidden || reloadInFlightRef.current) return;
+      const lastSelf = lastSelfWriteRef.current.get(key) ?? 0;
+      if (Date.now() - lastSelf < 900) return;
+
+      const mtime = await getDocumentMtime(activePath);
+      if (cancelled || mtime === null) return;
+      const prev = lastKnownMtimeRef.current.get(key);
+      if (prev === undefined) {
+        lastKnownMtimeRef.current.set(key, mtime);
+        return;
+      }
+      if (mtime !== prev) {
+        lastKnownMtimeRef.current.set(key, mtime);
+        await reloadOpenTabsFromDisk({ promptOnDirty: true, reason: "外部修改" });
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeTab.path, reloadOpenTabsFromDisk]);
 
   const openFileByPath = useCallback(
     async (filePath: string, jumpLine?: number) => {
@@ -479,6 +607,21 @@ export function App() {
       );
       if (existing) {
         setActiveTabId(existing.id);
+        if (existing.path && existing.content === existing.savedContent) {
+          readDocument(existing.path)
+            .then((fresh) => {
+              if (fresh !== existing.content) {
+                setTabs((prev) =>
+                  prev.map((t) =>
+                    t.id === existing.id && t.content === t.savedContent
+                      ? { ...t, content: fresh, savedContent: fresh }
+                      : t
+                  )
+                );
+              }
+            })
+            .catch(() => {});
+        }
         if (jumpLine) {
           window.setTimeout(() => editorRef.current?.scrollToLine(jumpLine), 40);
         }
@@ -1096,6 +1239,7 @@ export function App() {
           if (workspaceRoot) {
             void loadFolder(workspaceRoot);
           }
+          void reloadOpenTabsFromDisk({ promptOnDirty: true, reason: "Kerno Sync 同步" });
         }}
         onNotify={showToast}
       />

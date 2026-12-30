@@ -13,8 +13,8 @@ mod workspace;
 
 use commands::document::{
     analyze_markdown, clear_drafts, close_document, create_document, create_folder,
-    delete_document, load_drafts, load_drafts_report, read_document, rename_document,
-    render_markdown_html, save_drafts, save_pasted_image, write_document,
+    delete_document, get_document_mtime, load_drafts, load_drafts_report, read_document,
+    rename_document, render_markdown_html, save_drafts, save_pasted_image, write_document,
 };
 use commands::export::{export_html_file, export_typst_file};
 use commands::git::{git_file_diff, git_file_history, git_quick_snapshot};
@@ -113,6 +113,7 @@ pub fn run() {
             clear_drafts,
             take_pending_files,
             read_document,
+            get_document_mtime,
             write_document,
             list_workspace,
             create_document,

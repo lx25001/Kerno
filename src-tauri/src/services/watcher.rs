@@ -25,7 +25,11 @@ impl WorkspaceWatcher {
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(event) = res {
                 match event.kind {
-                    EventKind::Modify(_) | EventKind::Create(_) | EventKind::Remove(_) => {
+                    EventKind::Modify(_)
+                    | EventKind::Create(_)
+                    | EventKind::Remove(_)
+                    | EventKind::Any
+                    | EventKind::Other => {
                         let paths: Vec<String> = event
                             .paths
                             .into_iter()

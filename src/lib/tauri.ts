@@ -217,6 +217,15 @@ export async function readDocument(path: string): Promise<string> {
   return invoke<string>("read_document", { path });
 }
 
+export async function getDocumentMtime(path: string): Promise<number | null> {
+  if (!isTauriEnv()) return null;
+  try {
+    return await invoke<number | null>("get_document_mtime", { path });
+  } catch {
+    return null;
+  }
+}
+
 export async function writeDocument(path: string, content: string): Promise<void> {
   if (!isTauriEnv()) return;
   return invoke<void>("write_document", { path, content });
